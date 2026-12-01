@@ -6,6 +6,7 @@ Finishing a quest is one of the best moments in the game. Immersive Questing mak
 
 - **The ceremony:** when the "Quest complete!" scroll opens, golden light swells around you, a ring spreads across the ground, sparkles and soft motes rise, and "Quest complete!" pops up over you, followed by the quest's name.
 - **Rewards fly to you:** reward items float down out of the light, one after another, spinning into your hands with a "+1" pop for each.
+- **XP pops:** quest XP rises over you, such as "+1,350 Cooking XP".
 - **Milestone messages:** a short chat message when you reach a quest point milestone:
   - 32 quest points: the Champions' Guild and Dragon Slayer I open up
   - 55 quest points: you can start Heroes' Quest
@@ -24,7 +25,12 @@ Finishing a quest is one of the best moments in the game. Immersive Questing mak
 - As each one lands, a pop with its icon rises, such as "+500 Coins".
 - At most 6 fly per quest, so a big reward never fills the screen. Anything past that simply appears as normal.
 
-**XP.** XP rewards keep the game's own XP drops; the plugin doesn't add anything for them yet. Many quests give their XP later through lamps or books, which happens outside the ceremony.
+**XP.** Any XP gained within those same 3 ticks rises over you as a pop, such as "+1,350 Cooking XP":
+
+- The first XP pop rises 1.2 seconds into the ceremony, after "Quest complete!" and the quest's name.
+- Each skill gets its own pop, 0.3 seconds after the last, up to 4 per quest.
+- The game's own XP drops still show as normal.
+- Many quests give XP later through lamps or books. That XP comes after the ceremony, so it keeps just the game's normal XP drop.
 
 ## Sidebar panel
 
@@ -35,13 +41,14 @@ Finishing a quest is one of the best moments in the game. Immersive Questing mak
 
 - **Quest complete ceremony** (on)
 - **Rewards fly to you** (on)
+- **XP pops** (on)
 - **Milestone messages** (on)
 - **Sidebar panel** (on)
 - **Effect amount:** Subtle, Normal or Lots
 
 ## Fair play
 
-Immersive Questing only reacts to things the game already showed you: the quest complete scroll, its chat message, the items that arrived and your quest points. It doesn't guide you through quests, doesn't change your character, other players or NPCs, and doesn't automate anything.
+Immersive Questing only reacts to things the game already showed you: the quest complete scroll, its chat message, the items and XP you got, and your quest points. It doesn't guide you through quests, doesn't change your character, other players or NPCs, and doesn't automate anything.
 
 ## Feedback
 

@@ -72,6 +72,13 @@ public class QuestingTest
 	}
 
 	@Test
+	public void xpPopsReadNaturally()
+	{
+		assertEquals("+1,350 Cooking XP", ImmersiveQuestingPlugin.xpText(net.runelite.api.Skill.COOKING, 1350));
+		assertEquals("+75 Magic XP", ImmersiveQuestingPlugin.xpText(net.runelite.api.Skill.MAGIC, 75));
+	}
+
+	@Test
 	public void bugReportsCarryTheVersion()
 	{
 		String link = QuestingPanel.bugLink();

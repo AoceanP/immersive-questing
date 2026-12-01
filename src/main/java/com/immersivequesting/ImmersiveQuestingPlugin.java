@@ -27,6 +27,7 @@ package com.immersivequesting;
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -38,6 +39,7 @@ import net.runelite.api.GameState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.Player;
+import net.runelite.api.Skill;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.events.BeforeRender;
@@ -45,6 +47,7 @@ import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
@@ -137,6 +140,14 @@ public class ImmersiveQuestingPlugin extends Plugin
 	static final int REWARD_GLINTS = 6;
 	/** The height the rewards' glints start at. */
 	static final int REWARD_GLINT_HEIGHT = 240;
+	/** At most this many XP pops per quest, so a quest that gives lots of skills stays readable. */
+	static final int MAX_XP_POPS = 4;
+	/** How far apart XP pops start, in seconds, so they rise one after another. */
+	static final double XP_STAGGER_SECONDS = 0.3;
+	/** How long after the ceremony starts the first XP pop rises, after "Quest complete!" and the name. */
+	static final double XP_DELAY_SECONDS = 1.2;
+	/** The XP the Preview ceremony button shows. */
+	static final int PREVIEW_XP = 300;
 
 	@Inject
 	private Client client;
@@ -175,6 +186,10 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private boolean namePopped = true;
 	// Your quest points last time, or -1 before the first reading.
 	private int lastPoints = -1;
+	// Each skill's XP last time, and XP gained in the last few ticks, waiting to see if it's a quest reward.
+	private final Map<Skill, Integer> lastXp = new EnumMap<>(Skill.class);
+	private final List<XpGain> recentXp = new ArrayList<>();
+	private int xpPopped;
 
 	/**
 	 * WHAT: One item that arrived, waiting to see if it's a quest reward.
@@ -205,6 +220,39 @@ public class ImmersiveQuestingPlugin extends Plugin
 		{
 			this.itemId = itemId;
 			this.quantity = quantity;
+			this.tick = tick;
+		}
+	}
+
+	/**
+	 * WHAT: XP gained in one skill, waiting to see if it's a quest reward.
+	 * FUNCTION: It holds the skill, how much XP, which tick, and whether it has popped yet.
+	 * WHY: Quest XP can arrive just before or just after the scroll opens, like reward items.
+	 * PRE: Not applicable.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	private static final class XpGain
+	{
+		final Skill skill;
+		final int amount;
+		final int tick;
+		boolean popped;
+
+		/**
+		 * WHAT: Records some XP gained.
+		 * FUNCTION: It stores the skill, the amount and the tick; popped starts false.
+		 * WHY: Made in onStatChanged().
+		 * PRE: amount is more than 0.
+		 * POST: The gain exists.
+		 * RETURN: Nothing (a constructor).
+		 * THROWS: Nothing.
+		 */
+		XpGain(Skill skill, int amount, int tick)
+		{
+			this.skill = skill;
+			this.amount = amount;
 			this.tick = tick;
 		}
 	}
@@ -282,6 +330,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 			}
 			overlay.clear();
 			recent.clear();
+			recentXp.clear();
 		});
 	}
 
@@ -299,6 +348,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	{
 		lastInventory = null;
 		recent.clear();
+		recentXp.clear();
+		lastXp.clear();
 		ceremonyTick = -100;
 		questName = null;
 		namePopped = true;
@@ -426,6 +477,34 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
+	 * WHAT: Spots XP gains, in case they're quest rewards.
+	 * FUNCTION: lastXp.put() remembers each skill's XP. The first reading after logging in is your total, not a gain,
+	 * so it's only stored. After that, xp - before is the gain, and it's added to recentXp. If the scroll opened
+	 * within REWARD_TICKS, popXp() shows it right away. Old gains are dropped so the list stays short.
+	 * WHY: Quest XP can land just before or after the scroll, like reward items.
+	 * PRE: Client thread.
+	 * POST: XP is remembered and may pop.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onStatChanged(StatChanged event)
+	{
+		Integer before = lastXp.put(event.getSkill(), event.getXp());
+		if (before == null || event.getXp() <= before)
+		{
+			return;
+		}
+		int tick = client.getTickCount();
+		recentXp.removeIf(g -> tick - g.tick > REWARD_TICKS);
+		recentXp.add(new XpGain(event.getSkill(), event.getXp() - before, tick));
+		if (tick - ceremonyTick <= REWARD_TICKS)
+		{
+			popXp();
+		}
+	}
+
+	/**
 	 * WHAT: Watches your quest points for milestones.
 	 * FUNCTION: event.getVarpId() == VarPlayerID.QP means your quest points changed, so checkMilestones() runs.
 	 * WHY: Quest points only change when you finish a quest, so this is cheap.
@@ -475,7 +554,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * WHAT: Plays the ceremony where you stand, for the panel's Preview button.
 	 * FUNCTION: clientThread.invokeLater() hops to the client thread, since the panel runs on Swing's. If you're logged
 	 * in, it sets questName to PREVIEW_QUEST so the name pops up, runs ceremony(), and sends down a sample reward of
-	 * PREVIEW_REWARD_COINS coins with flyReward().
+	 * PREVIEW_REWARD_COINS coins with flyReward(), and pops PREVIEW_XP Cooking XP.
 	 * WHY: So you can see the whole ceremony without having to finish a quest.
 	 * PRE: Any thread.
 	 * POST: The ceremony plays when you're logged in.
@@ -496,6 +575,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 			if (config.rewardFlight())
 			{
 				flyReward(ItemID.COINS, PREVIEW_REWARD_COINS, 0);
+			}
+			Player player = client.getLocalPlayer();
+			if (config.xpPops() && player != null && player.getLocalLocation() != null)
+			{
+				LocalPoint at = player.getLocalLocation();
+				overlay.addPop(new QuestOverlay.Pop(-1, xpText(Skill.COOKING, PREVIEW_XP), at.getX(), at.getY(),
+					viewOf(player).getPlane(), seconds() + XP_DELAY_SECONDS));
 			}
 		});
 	}
@@ -598,6 +684,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	{
 		ceremonyTick = client.getTickCount();
 		rewardsFlown = 0;
+		xpPopped = 0;
 		namePopped = false;
 		Player player = client.getLocalPlayer();
 		if (player == null || player.getLocalLocation() == null || props == null)
@@ -624,6 +711,53 @@ public class ImmersiveQuestingPlugin extends Plugin
 			popName();
 		}
 		flyRewards();
+		popXp();
+	}
+
+	/**
+	 * WHAT: Pops each quest XP reward over you, like "+1,350 Cooking XP".
+	 * FUNCTION: Each gain in recentXp that came within REWARD_TICKS of the scroll and hasn't popped yet gets a pop.
+	 * xpText() writes the text. The first rises XP_DELAY_SECONDS after the ceremony, after "Quest complete!" and the
+	 * name, and each next one XP_STAGGER_SECONDS later, up to MAX_XP_POPS per quest.
+	 * WHY: XP is half of most quest rewards, so it gets its moment too.
+	 * PRE: Client thread.
+	 * POST: XP pops may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void popXp()
+	{
+		Player player = client.getLocalPlayer();
+		if (!config.xpPops() || player == null || player.getLocalLocation() == null)
+		{
+			return;
+		}
+		LocalPoint at = player.getLocalLocation();
+		int plane = viewOf(player).getPlane();
+		for (XpGain g : recentXp)
+		{
+			if (g.popped || Math.abs(g.tick - ceremonyTick) > REWARD_TICKS || xpPopped >= MAX_XP_POPS)
+			{
+				continue;
+			}
+			g.popped = true;
+			double start = seconds() + XP_DELAY_SECONDS + xpPopped++ * XP_STAGGER_SECONDS;
+			overlay.addPop(new QuestOverlay.Pop(-1, xpText(g.skill, g.amount), at.getX(), at.getY(), plane, start));
+		}
+	}
+
+	/**
+	 * WHAT: The text for an XP pop, like "+1,350 Cooking XP".
+	 * FUNCTION: String.format("%,d", amount) adds the thousands commas, and skill.getName() gives the skill's name.
+	 * WHY: Kept on its own so it can be tested.
+	 * PRE: skill is not null.
+	 * POST: Nothing changes.
+	 * RETURN: the text
+	 * THROWS: Nothing.
+	 */
+	static String xpText(Skill skill, int amount)
+	{
+		return "+" + String.format("%,d", amount) + " " + skill.getName() + " XP";
 	}
 
 	/**

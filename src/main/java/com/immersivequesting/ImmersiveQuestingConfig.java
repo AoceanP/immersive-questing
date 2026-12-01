@@ -137,6 +137,21 @@ public interface ImmersiveQuestingConfig extends Config
 	}
 
 	/**
+	 * WHAT: Quest XP rises over you as pops, like "+1,350 Cooking XP".
+	 * FUNCTION: RuneLite calls this to read what you picked. return true; is the default.
+	 * WHY: XP is half of most quest rewards, so it gets its moment too.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: your choice
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "xpPops", name = "XP pops", description = "Quest XP rises over you, like +1,350 Cooking XP", position = 5)
+	default boolean xpPops()
+	{
+		return true;
+	}
+
+	/**
 	 * WHAT: A chat message when you reach a quest point milestone.
 	 * FUNCTION: RuneLite calls this to read what you picked. return true; is the default.
 	 * WHY: Milestones like 32 quest points open new content, and they're worth a note.
