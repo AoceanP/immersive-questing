@@ -1,0 +1,683 @@
+/*
+ * Copyright (c) 2026, AoceanP <https://github.com/AoceanP>
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice, this
+ *    list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ * ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+package com.immersivequesting;
+
+import com.google.inject.Provides;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import javax.inject.Inject;
+import net.runelite.api.ChatMessageType;
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.Player;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.events.BeforeRender;
+import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.events.WidgetLoaded;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.VarPlayerID;
+import net.runelite.client.callback.ClientThread;
+import net.runelite.client.chat.ChatColorType;
+import net.runelite.client.chat.ChatMessageBuilder;
+import net.runelite.client.chat.ChatMessageManager;
+import net.runelite.client.chat.QueuedMessage;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.ui.overlay.OverlayManager;
+
+/**
+ * WHAT: Immersive Questing: a golden ceremony when you finish a quest, and chat messages at quest point milestones.
+ * FUNCTION: When the game opens its "Quest complete!" scroll, onWidgetLoaded() calls ceremony(), which plays golden
+ * light and sparkles around you and pops up "Quest complete!" and the quest's name. The name comes from the game's
+ * own chat line, read in onChatMessage(). Reward items that land in your inventory around that moment float down
+ * to you through flyReward(). Separately, onVarbitChanged() watches your quest points and posts a chat message for
+ * every milestone you pass, using Milestones.crossed().
+ * WHY: Finishing a quest is one of the best moments in the game, and nothing on the Plugin Hub makes it feel big.
+ * It only reacts to things the game already showed you, changes nothing, and only you can see it.
+ * PRE: RuneLite starts and stops it; every game event arrives on the client thread.
+ * POST: Not applicable.
+ * RETURN: Not applicable.
+ * THROWS: Nothing.
+ */
+@PluginDescriptor(
+	name = "Immersive Questing",
+	description = "Visual only: a golden ceremony when you finish a quest, your rewards floating down to you, and chat messages at quest point milestones",
+	tags = {"immersive", "quest", "quests", "questing", "visual", "cosmetic", "effects", "quest points", "milestones", "rewards"}
+)
+public class ImmersiveQuestingPlugin extends Plugin
+{
+	/** How many ticks apart the chat line and the scroll can arrive and still belong to the same quest. */
+	static final int NAME_WAIT_TICKS = 3;
+	/** Items that arrive this many ticks either side of the scroll count as quest rewards. */
+	static final int REWARD_TICKS = 3;
+	/** At most this many reward items fly at once, so a big reward doesn't fill the screen. */
+	static final int MAX_REWARDS = 6;
+	/** A quest point jump bigger than any quest gives is the game loading your points, not a quest. */
+	static final int MAX_POINT_JUMP = 10;
+	/** The fewest quest points the game's "total" can be before it's trusted for the Quest cape line. */
+	static final int MIN_TOTAL_POINTS = 300;
+	/** Gold, for the ceremony's light and ring. */
+	static final int GOLD_COLOUR = 0xFFD84A;
+	/** How high above you the ceremony's glow sits, how big it is and how long it lasts. */
+	static final int GLOW_HEIGHT = 120;
+	static final float GLOW_SIZE = 220f;
+	static final double GLOW_SECONDS = 1.6;
+	/** How wide the gold ring spreads, and how long it lasts. */
+	static final float RING_SIZE = 260f;
+	static final double RING_SECONDS = 1.4;
+	/** How many glints, motes and sparks the ceremony makes at Normal. */
+	static final int GLINT_COUNT = 30;
+	static final int MOTE_COUNT = 24;
+	static final int SPARK_COUNT = 12;
+	/** How long after "Quest complete!" the quest's name rises, in seconds. */
+	static final double NAME_DELAY_SECONDS = 0.6;
+	/** Where rewards start: this high above you, spread out in a ring this wide. */
+	static final int REWARD_START_HEIGHT = 260;
+	static final int REWARD_SPREAD = 90;
+	/** Height of your hands, where rewards fly to. */
+	static final int HAND_HEIGHT = 80;
+	/** How long each reward's flight takes, how far apart they start, and how fast they spin. */
+	static final double REWARD_SECONDS = 0.8;
+	static final double REWARD_STAGGER_SECONDS = 0.15;
+	static final double REWARD_SPIN = 500;
+	/** How much a reward grows in at the start and shrinks away at the end, in seconds. */
+	static final double REWARD_GROW_SECONDS = 0.15;
+	static final double REWARD_SHRINK_SECONDS = 0.15;
+	/** How high a reward arcs on its way down. */
+	static final double REWARD_ARC = 30;
+	/** How many glints sparkle where each reward appears. */
+	static final int REWARD_GLINTS = 6;
+	/** The height the rewards' glints start at. */
+	static final int REWARD_GLINT_HEIGHT = 240;
+
+	@Inject
+	private Client client;
+
+	@Inject
+	private ClientThread clientThread;
+
+	@Inject
+	private ImmersiveQuestingConfig config;
+
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private QuestOverlay overlay;
+
+	@Inject
+	private ChatMessageManager chatMessageManager;
+
+	private Props props;
+	// Your inventory last time, so new items can be spotted.
+	private Map<Integer, Integer> lastInventory;
+	// Items that arrived in the last few ticks, waiting to see if they're quest rewards.
+	private final List<Reward> recent = new ArrayList<>();
+	// When the quest scroll last opened, and how many rewards have flown for it.
+	private int ceremonyTick = -100;
+	private int rewardsFlown;
+	// The last quest the game said you completed, when it said so, and whether its name has popped yet.
+	private String questName;
+	private int nameTick = -100;
+	private boolean namePopped = true;
+	// Your quest points last time, or -1 before the first reading.
+	private int lastPoints = -1;
+
+	/**
+	 * WHAT: One item that arrived, waiting to see if it's a quest reward.
+	 * FUNCTION: It holds the item, how many, which tick it arrived on, and whether it has flown yet.
+	 * WHY: Rewards can land just before or just after the scroll opens, so new items wait a few ticks.
+	 * PRE: Not applicable.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	private static final class Reward
+	{
+		final int itemId;
+		final int quantity;
+		final int tick;
+		boolean flown;
+
+		/**
+		 * WHAT: Records an item that arrived.
+		 * FUNCTION: It stores the item, the amount and the tick; flown starts false.
+		 * WHY: Made in onItemContainerChanged().
+		 * PRE: quantity is 1 or more.
+		 * POST: The reward exists.
+		 * RETURN: Nothing (a constructor).
+		 * THROWS: Nothing.
+		 */
+		Reward(int itemId, int quantity, int tick)
+		{
+			this.itemId = itemId;
+			this.quantity = quantity;
+			this.tick = tick;
+		}
+	}
+
+	/**
+	 * WHAT: Gives RuneLite the plugin's settings.
+	 * FUNCTION: configManager.getConfig(ImmersiveQuestingConfig.class) makes the settings object, and @Provides lets
+	 * RuneLite hand it to anything that asks.
+	 * WHY: That's how the plugin reads your choices.
+	 * PRE: Called by RuneLite's injector.
+	 * POST: Nothing changes.
+	 * RETURN: the settings
+	 * THROWS: Nothing.
+	 */
+	@Provides
+	ImmersiveQuestingConfig provideConfig(ConfigManager configManager)
+	{
+		return configManager.getConfig(ImmersiveQuestingConfig.class);
+	}
+
+	/**
+	 * WHAT: Starts the plugin.
+	 * FUNCTION: It makes the prop manager, clears and adds the overlay, and resetState() starts from a clean slate.
+	 * WHY: RuneLite calls this when the plugin is turned on.
+	 * PRE: Called by RuneLite.
+	 * POST: The plugin is listening to game events.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Override
+	protected void startUp()
+	{
+		props = new Props(client);
+		overlay.clear();
+		overlayManager.add(overlay);
+		resetState();
+	}
+
+	/**
+	 * WHAT: Stops the plugin and removes everything it made.
+	 * FUNCTION: It removes the overlay, then clientThread.invokeLater(...) removes every prop and clears the overlay
+	 * and the waiting rewards on the client thread, the only thread allowed to touch them.
+	 * WHY: Turning the plugin off must leave nothing behind.
+	 * PRE: Called by RuneLite.
+	 * POST: Nothing the plugin made is left showing.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Override
+	protected void shutDown()
+	{
+		overlayManager.remove(overlay);
+		Props toClear = props;
+		clientThread.invokeLater(() ->
+		{
+			if (toClear != null)
+			{
+				toClear.shutDown();
+			}
+			overlay.clear();
+			recent.clear();
+		});
+	}
+
+	/**
+	 * WHAT: Forgets everything the plugin had noticed.
+	 * FUNCTION: It empties lastInventory, the waiting rewards and the quest name, and sets lastPoints back to -1 so
+	 * the next reading is taken as a starting point rather than a jump.
+	 * WHY: After logging out or hopping, nothing from before is still true.
+	 * PRE: Client thread.
+	 * POST: The plugin starts fresh.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void resetState()
+	{
+		lastInventory = null;
+		recent.clear();
+		ceremonyTick = -100;
+		questName = null;
+		namePopped = true;
+		lastPoints = -1;
+	}
+
+	/**
+	 * WHAT: Clears effects when you log out, hop or load a new area.
+	 * FUNCTION: LOGGED_IN does nothing. Anything else means old positions are useless, so props.clear(null) and
+	 * overlay.clear() remove everything. LOADING (just a new area) stops there; a logout or hop also calls
+	 * resetState().
+	 * WHY: Effects only make sense in the area that was loaded.
+	 * PRE: Client thread.
+	 * POST: Effects are cleared, and state is reset unless only the map reloaded.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged event)
+	{
+		GameState state = event.getGameState();
+		if (state == GameState.LOGGED_IN)
+		{
+			return;
+		}
+		if (props != null)
+		{
+			props.clear(null);
+		}
+		overlay.clear();
+		if (state != GameState.LOADING)
+		{
+			resetState();
+		}
+	}
+
+	/**
+	 * WHAT: Starts the ceremony when the game opens its "Quest complete!" scroll.
+	 * FUNCTION: InterfaceID.QUESTSCROLL is the normal quest scroll and QUESTSCROLL_SPEEDRUN is the speedrun one;
+	 * either calls ceremony().
+	 * WHY: The scroll opening is the exact moment you finish a quest.
+	 * PRE: Client thread.
+	 * POST: The ceremony may play.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onWidgetLoaded(WidgetLoaded event)
+	{
+		if (event.getGroupId() == InterfaceID.QUESTSCROLL || event.getGroupId() == InterfaceID.QUESTSCROLL_SPEEDRUN)
+		{
+			ceremony();
+		}
+	}
+
+	/**
+	 * WHAT: Reads the quest's name from the game's "quest complete" chat line.
+	 * FUNCTION: Only game messages are checked. Milestones.completedQuest() pulls the name out, and it's kept with the
+	 * tick. If the scroll already opened within NAME_WAIT_TICKS, popName() shows it straight away.
+	 * WHY: The chat line and the scroll can arrive in either order.
+	 * PRE: Client thread.
+	 * POST: The quest's name may be remembered and shown.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onChatMessage(ChatMessage event)
+	{
+		if (event.getType() != ChatMessageType.GAMEMESSAGE)
+		{
+			return;
+		}
+		String name = Milestones.completedQuest(event.getMessage());
+		if (name == null)
+		{
+			return;
+		}
+		questName = name;
+		nameTick = client.getTickCount();
+		if (nameTick - ceremonyTick <= NAME_WAIT_TICKS && !namePopped)
+		{
+			popName();
+		}
+	}
+
+	/**
+	 * WHAT: Spots items arriving in your inventory, in case they're quest rewards.
+	 * FUNCTION: counts() is compared with lastInventory, and every item with more than before is added to recent. If
+	 * the scroll opened within REWARD_TICKS, flyRewards() sends it down right away. Old entries are dropped so the
+	 * list stays short.
+	 * WHY: Rewards can land just before or after the scroll, so both cases are covered.
+	 * PRE: Client thread.
+	 * POST: New items are remembered and may fly.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onItemContainerChanged(ItemContainerChanged event)
+	{
+		if (event.getContainerId() != InventoryID.INV)
+		{
+			return;
+		}
+		Map<Integer, Integer> now = counts(event.getItemContainer());
+		Map<Integer, Integer> before = lastInventory;
+		lastInventory = now;
+		if (before == null)
+		{
+			return;
+		}
+		int tick = client.getTickCount();
+		recent.removeIf(r -> tick - r.tick > REWARD_TICKS);
+		for (Map.Entry<Integer, Integer> e : now.entrySet())
+		{
+			int gained = e.getValue() - before.getOrDefault(e.getKey(), 0);
+			if (gained > 0)
+			{
+				recent.add(new Reward(e.getKey(), gained, tick));
+			}
+		}
+		if (tick - ceremonyTick <= REWARD_TICKS)
+		{
+			flyRewards();
+		}
+	}
+
+	/**
+	 * WHAT: Watches your quest points for milestones.
+	 * FUNCTION: event.getVarpId() == VarPlayerID.QP means your quest points changed, so checkMilestones() runs.
+	 * WHY: Quest points only change when you finish a quest, so this is cheap.
+	 * PRE: Client thread.
+	 * POST: Milestone messages may be posted.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onVarbitChanged(VarbitChanged event)
+	{
+		if (event.getVarpId() == VarPlayerID.QP)
+		{
+			checkMilestones();
+		}
+	}
+
+	/**
+	 * WHAT: Moves every prop, once a frame.
+	 * FUNCTION: props.update(seconds()) moves the falling rewards along their paths, spins and shrinks them, and
+	 * removes the ones that are done.
+	 * WHY: Running every frame, not every tick, keeps them gliding smoothly.
+	 * PRE: Client thread.
+	 * POST: Props are in their new places.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onBeforeRender(BeforeRender event)
+	{
+		if (props != null)
+		{
+			props.update(seconds());
+		}
+	}
+
+	/**
+	 * WHAT: Takes a first reading of your quest points after you log in.
+	 * FUNCTION: While lastPoints is -1, client.getVarpValue(VarPlayerID.QP) becomes the starting point, so logging
+	 * in never counts as reaching every milestone at once.
+	 * WHY: Without a starting point, the first change would look like a jump from 0.
+	 * PRE: Client thread.
+	 * POST: lastPoints holds your quest points.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onGameTick(GameTick event)
+	{
+		if (lastPoints < 0 && client.getGameState() == GameState.LOGGED_IN)
+		{
+			lastPoints = client.getVarpValue(VarPlayerID.QP);
+		}
+	}
+
+	/**
+	 * WHAT: Posts a chat message for every quest point milestone you just passed.
+	 * FUNCTION: points is your quest points now. If there's no starting point yet, the points went down, or they jumped
+	 * by more than MAX_POINT_JUMP (the game loading them at login), it just becomes the new starting point.
+	 * Otherwise Milestones.crossed(lastPoints, points, total) gives the lines, and each is posted with say(). total
+	 * comes from VarPlayerID.QP_TOTAL and is only trusted when it's at least MIN_TOTAL_POINTS.
+	 * WHY: Milestones like 32 quest points open new content, and they're worth knowing about the moment you reach them.
+	 * PRE: Client thread.
+	 * POST: lastPoints is updated; messages may be posted.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void checkMilestones()
+	{
+		int points = client.getVarpValue(VarPlayerID.QP);
+		int before = lastPoints;
+		lastPoints = points;
+		if (before < 0 || points <= before || points - before > MAX_POINT_JUMP || !config.milestoneMessages())
+		{
+			return;
+		}
+		int total = client.getVarpValue(VarPlayerID.QP_TOTAL);
+		for (String line : Milestones.crossed(before, points, total >= MIN_TOTAL_POINTS ? total : 0))
+		{
+			say(line);
+		}
+	}
+
+	/**
+	 * WHAT: Posts a line in your chat box.
+	 * FUNCTION: ChatMessageBuilder with ChatColorType.HIGHLIGHT colours the text, and chatMessageManager.queue() adds it
+	 * to the chat box as a game message. It's only shown to you.
+	 * WHY: Milestones are best as a short note in chat rather than something on screen.
+	 * PRE: line is not null.
+	 * POST: The line is queued for the chat box.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void say(String line)
+	{
+		String message = new ChatMessageBuilder().append(ChatColorType.HIGHLIGHT).append(line).build();
+		chatMessageManager.queue(QueuedMessage.builder().type(ChatMessageType.GAMEMESSAGE).runeLiteFormattedMessage(message).build());
+	}
+
+	/**
+	 * WHAT: The quest complete ceremony.
+	 * FUNCTION: It notes ceremonyTick and resets rewardsFlown. If the ceremony is on, a big gold GLOW and RIPPLE appear
+	 * around you with bursts of GLINT, MOTE and SPARK, scaled by the Effect amount, and "Quest complete!" pops up. If
+	 * the game already said which quest it was (within NAME_WAIT_TICKS), popName() shows it too. Then flyRewards()
+	 * sends down any items that arrived just before.
+	 * WHY: It turns the end of a quest into a proper moment.
+	 * PRE: Client thread.
+	 * POST: Particles and pops may be added; rewards may fly.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void ceremony()
+	{
+		ceremonyTick = client.getTickCount();
+		rewardsFlown = 0;
+		namePopped = false;
+		Player player = client.getLocalPlayer();
+		if (player == null || player.getLocalLocation() == null || props == null)
+		{
+			return;
+		}
+		WorldView wv = viewOf(player);
+		overlay.setView(wv.getId(), wv.getPlane());
+		props.setView(wv.getId());
+		LocalPoint at = player.getLocalLocation();
+		if (config.ceremony())
+		{
+			double amount = config.amount().getScale();
+			Particles p = overlay.getParticles();
+			p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, GOLD_COLOUR, GLOW_SIZE, GLOW_SECONDS);
+			p.single(Particles.Kind.RIPPLE, at.getX(), at.getY(), 0, GOLD_COLOUR, RING_SIZE, RING_SECONDS);
+			p.burst(Particles.Kind.GLINT, at.getX(), at.getY(), GLOW_HEIGHT, GLINT_COUNT, amount);
+			p.burst(Particles.Kind.MOTE, at.getX(), at.getY(), 0, MOTE_COUNT, amount);
+			p.burst(Particles.Kind.SPARK, at.getX(), at.getY(), GLOW_HEIGHT, SPARK_COUNT, amount);
+			overlay.addPop(new QuestOverlay.Pop(-1, "Quest complete!", at.getX(), at.getY(), wv.getPlane(), seconds()));
+		}
+		if (questName != null && ceremonyTick - nameTick <= NAME_WAIT_TICKS)
+		{
+			popName();
+		}
+		flyRewards();
+	}
+
+	/**
+	 * WHAT: Pops the quest's name over you, just after "Quest complete!".
+	 * FUNCTION: namePopped stops it showing twice. The pop starts NAME_DELAY_SECONDS later, so it rises in the next row
+	 * up instead of on top of "Quest complete!".
+	 * WHY: Seeing the quest's name is what makes it feel personal.
+	 * PRE: Client thread. questName is not null.
+	 * POST: A pop may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void popName()
+	{
+		namePopped = true;
+		Player player = client.getLocalPlayer();
+		if (!config.ceremony() || player == null || player.getLocalLocation() == null)
+		{
+			return;
+		}
+		LocalPoint at = player.getLocalLocation();
+		overlay.addPop(new QuestOverlay.Pop(-1, questName, at.getX(), at.getY(), viewOf(player).getPlane(),
+			seconds() + NAME_DELAY_SECONDS));
+	}
+
+	/**
+	 * WHAT: Sends every waiting reward down to you.
+	 * FUNCTION: Each entry in recent that arrived within REWARD_TICKS of the scroll and hasn't flown yet goes to
+	 * flyReward(), up to MAX_REWARDS for this quest.
+	 * WHY: Called when the scroll opens (for items that came first) and when items arrive (for items that came after).
+	 * PRE: Client thread.
+	 * POST: Rewards are marked as flown.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void flyRewards()
+	{
+		if (!config.rewardFlight())
+		{
+			return;
+		}
+		Iterator<Reward> it = recent.iterator();
+		while (it.hasNext())
+		{
+			Reward r = it.next();
+			if (r.flown || Math.abs(r.tick - ceremonyTick) > REWARD_TICKS || rewardsFlown >= MAX_REWARDS)
+			{
+				continue;
+			}
+			r.flown = true;
+			flyReward(r.itemId, r.quantity, rewardsFlown++);
+		}
+	}
+
+	/**
+	 * WHAT: One reward floats down out of the light and into your hands.
+	 * FUNCTION: angle spreads each reward around a ring REWARD_SPREAD wide, REWARD_START_HEIGHT above you. The launch is
+	 * delayed by index * REWARD_STAGGER_SECONDS so they come down one after another. It spins, grows in, and shrinks
+	 * away as it reaches HAND_HEIGHT. A few glints sparkle where it appears, and a "+5 Coins" style pop shows.
+	 * WHY: The reward is the payoff, so you see it arrive.
+	 * PRE: Client thread. index is which reward this is, starting at 0.
+	 * POST: A prop, particles and a pop are added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void flyReward(int itemId, int quantity, int index)
+	{
+		Player player = client.getLocalPlayer();
+		if (player == null || player.getLocalLocation() == null || props == null)
+		{
+			return;
+		}
+		WorldView wv = viewOf(player);
+		LocalPoint at = player.getLocalLocation();
+		double now = seconds() + index * REWARD_STAGGER_SECONDS;
+		double angle = index * Math.PI * 2 / MAX_REWARDS;
+		double fromX = at.getX() + Math.cos(angle) * REWARD_SPREAD;
+		double fromY = at.getY() + Math.sin(angle) * REWARD_SPREAD;
+		Props.Prop p = props.launch(props.itemModel(itemId, Units.NORMAL_SCALE, 0), Props.Group.FLOATING, wv.getPlane(),
+			fromX, fromY, REWARD_START_HEIGHT, at.getX(), at.getY(), HAND_HEIGHT, REWARD_ARC, REWARD_SECONDS, false, 0, now);
+		if (p != null)
+		{
+			p.spinPerSecond = REWARD_SPIN;
+			p.expires = now + REWARD_SECONDS;
+			Props.resize(p, itemId, Units.NORMAL_SCALE, REWARD_GROW_SECONDS, REWARD_SHRINK_SECONDS);
+		}
+		overlay.getParticles().burst(Particles.Kind.GLINT, fromX, fromY, REWARD_GLINT_HEIGHT, REWARD_GLINTS,
+			config.amount().getScale());
+		String name = client.getItemDefinition(itemId).getName();
+		overlay.addPop(new QuestOverlay.Pop(itemId, "+" + Math.max(1, quantity) + " " + name, at.getX(), at.getY(),
+			wv.getPlane(), now + REWARD_SECONDS));
+	}
+
+	/**
+	 * WHAT: How many of each item a container holds.
+	 * FUNCTION: counts.merge(id, quantity, Integer::sum) adds up stacks of the same item, skipping empty slots.
+	 * WHY: Comparing two of these is how new items are found.
+	 * PRE: container may be null.
+	 * POST: Nothing changes.
+	 * RETURN: item id to count; empty when there's no container
+	 * THROWS: Nothing.
+	 */
+	private static Map<Integer, Integer> counts(ItemContainer container)
+	{
+		Map<Integer, Integer> counts = new HashMap<>();
+		if (container == null)
+		{
+			return counts;
+		}
+		for (Item item : container.getItems())
+		{
+			if (item.getId() > 0 && item.getQuantity() > 0)
+			{
+				counts.merge(item.getId(), item.getQuantity(), Integer::sum);
+			}
+		}
+		return counts;
+	}
+
+	/**
+	 * WHAT: The worldview you're in: the main world, or your Sailing boat.
+	 * FUNCTION: player.getWorldView(), or client.getTopLevelWorldView() if that's missing.
+	 * WHY: On a boat, positions belong to the boat.
+	 * PRE: Client thread.
+	 * POST: Nothing changes.
+	 * RETURN: the worldview
+	 * THROWS: Nothing.
+	 */
+	private WorldView viewOf(Player player)
+	{
+		WorldView wv = player == null ? null : player.getWorldView();
+		return wv != null ? wv : client.getTopLevelWorldView();
+	}
+
+	/**
+	 * WHAT: The current time in seconds.
+	 * FUNCTION: System.nanoTime() / 1e9 turns nanoseconds into seconds.
+	 * WHY: Every animation is timed on this one clock.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: seconds, with fractions
+	 * THROWS: Nothing.
+	 */
+	private static double seconds()
+	{
+		return System.nanoTime() / 1e9;
+	}
+}

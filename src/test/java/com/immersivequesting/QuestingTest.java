@@ -1,0 +1,83 @@
+/*
+ * Copyright (c) 2026, AoceanP <https://github.com/AoceanP>
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice, this
+ *    list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ * ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+package com.immersivequesting;
+
+import java.util.Arrays;
+import java.util.Collections;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import org.junit.Test;
+
+/**
+ * WHAT: Tests the milestone messages and the quest name reading, without a game client.
+ * FUNCTION: Each test feeds Milestones plain numbers or chat lines and checks what comes back.
+ * WHY: This is the part most likely to go wrong silently, like a milestone posting twice.
+ * PRE: None.
+ * POST: Nothing changes.
+ * RETURN: Nothing.
+ * THROWS: Nothing.
+ */
+public class QuestingTest
+{
+	@Test
+	public void unlockMilestonesHaveTheirOwnLines()
+	{
+		assertTrue(Milestones.message(32).contains("Champions' Guild"));
+		assertTrue(Milestones.message(55).contains("Heroes' Quest"));
+		assertTrue(Milestones.message(107).contains("Legends' Quest"));
+		assertEquals("You've reached 100 quest points!", Milestones.message(100));
+		assertNull("not a milestone", Milestones.message(33));
+		assertNull(Milestones.message(0));
+	}
+
+	@Test
+	public void aBigQuestCanPassMoreThanOneMilestone()
+	{
+		assertEquals("31 to 32", 1, Milestones.crossed(31, 32, 0).size());
+		assertEquals("49 to 55 passes 50 and 55", Arrays.asList("You've reached 50 quest points!",
+			"55 quest points! You can now start Heroes' Quest."), Milestones.crossed(49, 55, 0));
+		assertEquals("no milestone between", Collections.emptyList(), Milestones.crossed(33, 36, 0));
+		assertEquals("points going down never counts", Collections.emptyList(), Milestones.crossed(60, 40, 0));
+	}
+
+	@Test
+	public void everyQuestPointGetsItsOwnLine()
+	{
+		assertTrue(Milestones.crossed(312, 315, 315).get(0).contains("Quest cape"));
+		assertEquals("unknown total", Collections.emptyList(), Milestones.crossed(312, 315, 0));
+		assertEquals("already had them all", Collections.emptyList(), Milestones.crossed(315, 316, 315));
+	}
+
+	@Test
+	public void theQuestNameComesFromTheGamesMessage()
+	{
+		assertEquals("Cook's Assistant",
+			Milestones.completedQuest("Congratulations, you've completed a quest: <col=ef1020>Cook's Assistant</col>"));
+		assertEquals("Bear Your Soul", Milestones.completedQuest("Congratulations, you've completed a miniquest: Bear Your Soul."));
+		assertNull(Milestones.completedQuest("Welcome to Old School RuneScape."));
+		assertNull(Milestones.completedQuest(null));
+	}
+}
