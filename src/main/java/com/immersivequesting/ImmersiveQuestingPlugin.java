@@ -94,8 +94,22 @@ public class ImmersiveQuestingPlugin extends Plugin
 	static final String PLUGIN_VERSION = "1.0.0";
 	/** Where the sidebar button sits among the others; higher goes lower down. */
 	static final int PANEL_PRIORITY = 9;
-	/** The quest and reward the Preview ceremony button shows. */
-	static final String PREVIEW_QUEST = "Cook's Assistant";
+	/** The quests the Preview ceremony button cycles through, how many quest points each gives, and whether it's the
+	 * Quest cape, so each click shows a different size. */
+	static final String[] PREVIEW_QUESTS = {"Cook's Assistant", "Dragon Slayer II", "Every quest complete!"};
+	static final int[] PREVIEW_POINTS = {1, 5, 5};
+	static final boolean[] PREVIEW_CAPE = {false, false, true};
+	/** XP from a lamp or book counts if it comes within this many ticks of the lamp leaving your pack. */
+	static final int LAMP_TICKS = 2;
+	/** The lamp glow: how big it is, how long it lasts, and how many glints and motes it makes. */
+	static final float LAMP_GLOW_SIZE = 110f;
+	static final double LAMP_GLOW_SECONDS = 1.0;
+	static final int LAMP_GLINTS = 10;
+	static final int LAMP_MOTES = 8;
+	/** Item names that give XP when used: lamps and books. */
+	private static final String[] XP_ITEMS = {"antique lamp", "lamp", "book of knowledge", "tome of experience"};
+	/** Keeps only the red, green and blue of a colour, as 0xRRGGBB. */
+	static final int RGB_MASK = 0xFFFFFF;
 	static final int PREVIEW_REWARD_COINS = 500;
 	/** How many ticks apart the chat line and the scroll can arrive and still belong to the same quest. */
 	static final int NAME_WAIT_TICKS = 3;
@@ -189,6 +203,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private boolean namePopped = true;
 	// Your quest points last time, or -1 before the first reading.
 	private int lastPoints = -1;
+	// When a lamp or book last left your pack, and which preview the button shows next.
+	private int lampTick = -100;
+	private int previewStep;
 	// The quest points the last quest gave, when, whether that was every quest point, and whether the ceremony
 	// has already been sized for it.
 	private int lastGain;
@@ -472,6 +489,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 			return;
 		}
 		int tick = client.getTickCount();
+		for (Map.Entry<Integer, Integer> e : before.entrySet())
+		{
+			if (now.getOrDefault(e.getKey(), 0) < e.getValue() && isXpItem(client.getItemDefinition(e.getKey()).getName()))
+			{
+				lampTick = tick;
+			}
+		}
 		recent.removeIf(r -> tick - r.tick > REWARD_TICKS);
 		for (Map.Entry<Integer, Integer> e : now.entrySet())
 		{
@@ -488,9 +512,10 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
-	 * WHAT: Spots XP gains, in case they're quest rewards.
+	 * WHAT: Spots XP gains: from a lamp or book, or as quest rewards.
 	 * FUNCTION: lastXp.put() remembers each skill's XP. The first reading after logging in is your total, not a gain,
-	 * so it's only stored. After that, xp - before is the gain, and it's added to recentXp. If the scroll opened
+	 * so it's only stored. If a lamp or book left your pack within LAMP_TICKS, lampGlow() plays for it instead.
+	 * Otherwise xp - before is the gain, and it's added to recentXp. If the scroll opened
 	 * within REWARD_TICKS, popXp() shows it right away. Old gains are dropped so the list stays short.
 	 * WHY: Quest XP can land just before or after the scroll, like reward items.
 	 * PRE: Client thread.
@@ -507,6 +532,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 			return;
 		}
 		int tick = client.getTickCount();
+		if (tick - lampTick <= LAMP_TICKS)
+		{
+			// XP from a lamp or book you just used: its own glow, not a quest reward.
+			lampTick = -100;
+			lampGlow(event.getSkill(), event.getXp() - before);
+			return;
+		}
 		recentXp.removeIf(g -> tick - g.tick > REWARD_TICKS);
 		recentXp.add(new XpGain(event.getSkill(), event.getXp() - before, tick));
 		if (tick - ceremonyTick <= REWARD_TICKS)
@@ -562,10 +594,11 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
-	 * WHAT: Plays the ceremony where you stand, for the panel's Preview button.
+	 * WHAT: Plays the ceremony where you stand, a different size each click, for the panel's Preview button.
 	 * FUNCTION: clientThread.invokeLater() hops to the client thread, since the panel runs on Swing's. If you're logged
-	 * in, it sets questName to PREVIEW_QUEST so the name pops up, runs ceremony(), and sends down a sample reward of
-	 * PREVIEW_REWARD_COINS coins with flyReward(), and pops PREVIEW_XP Cooking XP.
+	 * in, previewStep picks the next of PREVIEW_QUESTS: a one-point quest, Dragon Slayer II (5 points) or the Quest
+	 * cape. Setting lastGain, gainReachedAll and gainTick tells ceremony() how big to be. Then it sends down a sample
+	 * reward of PREVIEW_REWARD_COINS coins with flyReward(), and pops PREVIEW_XP Cooking XP.
 	 * WHY: So you can see the whole ceremony without having to finish a quest.
 	 * PRE: Any thread.
 	 * POST: The ceremony plays when you're logged in.
@@ -580,8 +613,12 @@ public class ImmersiveQuestingPlugin extends Plugin
 			{
 				return;
 			}
-			questName = PREVIEW_QUEST;
+			int step = previewStep++ % PREVIEW_QUESTS.length;
+			questName = PREVIEW_QUESTS[step];
 			nameTick = client.getTickCount();
+			lastGain = PREVIEW_POINTS[step];
+			gainReachedAll = PREVIEW_CAPE[step];
+			gainTick = client.getTickCount();
 			ceremony();
 			if (config.rewardFlight())
 			{
@@ -739,7 +776,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/**
 	 * WHAT: The ceremony's light and particles, at any size.
 	 * FUNCTION: p.rings follows the Ground rings setting, so the RIPPLE is skipped when it's off. A gold GLOW and RIPPLE
-	 * whose size is GLOW_SIZE and RING_SIZE times size, and bursts of GLINT, MOTE and
+	 * in ceremonyColour(), whose size is GLOW_SIZE and RING_SIZE times size, and bursts of GLINT, MOTE and
 	 * SPARK whose counts are multiplied by size, all around you.
 	 * WHY: Shared by the ceremony and its encore, so both look the same.
 	 * PRE: Client thread. at is where you stand; size is a multiplier, 1.0 being normal.
@@ -751,8 +788,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	{
 		Particles p = overlay.getParticles();
 		p.rings = config.groundRings();
-		p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, GOLD_COLOUR, (float) (GLOW_SIZE * size), GLOW_SECONDS);
-		p.single(Particles.Kind.RIPPLE, at.getX(), at.getY(), 0, GOLD_COLOUR, (float) (RING_SIZE * size), RING_SECONDS);
+		int colour = ceremonyColour();
+		p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, colour, (float) (GLOW_SIZE * size), GLOW_SECONDS);
+		p.single(Particles.Kind.RIPPLE, at.getX(), at.getY(), 0, colour, (float) (RING_SIZE * size), RING_SECONDS);
 		p.burst(Particles.Kind.GLINT, at.getX(), at.getY(), GLOW_HEIGHT, GLINT_COUNT, size);
 		p.burst(Particles.Kind.MOTE, at.getX(), at.getY(), 0, MOTE_COUNT, size);
 		p.burst(Particles.Kind.SPARK, at.getX(), at.getY(), GLOW_HEIGHT, SPARK_COUNT, size);
@@ -807,6 +845,73 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private double effectSize()
 	{
 		return config.effectSize() / PERCENT;
+	}
+
+	/**
+	 * WHAT: A soft glow and an XP pop when you use a lamp or book, like "+20,000 Herblore XP".
+	 * FUNCTION: If Lamps and books glow is on, a small GLOW in ceremonyColour() (LAMP_GLOW_SIZE times the Effect size)
+	 * appears over you with a few GLINT and MOTE, and xpText(skill, gained) rises as a pop.
+	 * WHY: Lots of quest and diary XP comes later from lamps and books; this gives it a moment too.
+	 * PRE: Client thread. gained is the XP the lamp or book gave.
+	 * POST: Particles and a pop may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void lampGlow(Skill skill, int gained)
+	{
+		Player player = client.getLocalPlayer();
+		if (!config.lampGlow() || player == null || player.getLocalLocation() == null)
+		{
+			return;
+		}
+		WorldView wv = viewOf(player);
+		overlay.setView(wv.getId(), wv.getPlane());
+		LocalPoint at = player.getLocalLocation();
+		double size = effectSize();
+		Particles p = overlay.getParticles();
+		p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, ceremonyColour(), (float) (LAMP_GLOW_SIZE * size), LAMP_GLOW_SECONDS);
+		p.burst(Particles.Kind.GLINT, at.getX(), at.getY(), GLOW_HEIGHT, LAMP_GLINTS, size);
+		p.burst(Particles.Kind.MOTE, at.getX(), at.getY(), 0, LAMP_MOTES, size);
+		overlay.addPop(new QuestOverlay.Pop(-1, xpText(skill, gained), at.getX(), at.getY(), wv.getPlane(), seconds()));
+	}
+
+	/**
+	 * WHAT: Whether an item is an XP lamp or book.
+	 * FUNCTION: It lowercases the name and checks it against XP_ITEMS ("antique lamp", "lamp", "book of knowledge",
+	 * "tome of experience"), so an oil lamp or a bullseye lamp doesn't count.
+	 * WHY: Only lamps and books you use for XP should glow.
+	 * PRE: name may be null.
+	 * POST: Nothing changes.
+	 * RETURN: true for an XP lamp or book
+	 * THROWS: Nothing.
+	 */
+	static boolean isXpItem(String name)
+	{
+		String n = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+		for (String item : XP_ITEMS)
+		{
+			if (n.equals(item))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * WHAT: The ceremony's colour, as 0xRRGGBB.
+	 * FUNCTION: config.ceremonyColour().getRGB() & RGB_MASK keeps just the colour, dropping its see-through part. If
+	 * no colour is set, GOLD_COLOUR is used.
+	 * WHY: Gold by default, but anyone can pick their own.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the colour
+	 * THROWS: Nothing.
+	 */
+	private int ceremonyColour()
+	{
+		java.awt.Color c = config.ceremonyColour();
+		return c == null ? GOLD_COLOUR : c.getRGB() & RGB_MASK;
 	}
 
 	/**

@@ -109,7 +109,7 @@ class QuestingPanel extends PluginPanel
 
 		stack.add(slider(config, configManager));
 
-		stack.add(button("Preview ceremony", "Plays the quest complete ceremony where you stand", plugin::previewCeremony));
+		stack.add(button("Preview ceremony", "Plays the ceremony where you stand: a small quest, Dragon Slayer II, then the Quest cape", plugin::previewCeremony));
 
 		JPanel feedback = new JPanel(new GridLayout(1, 2, BUTTON_GAP, 0));
 		feedback.setOpaque(false);

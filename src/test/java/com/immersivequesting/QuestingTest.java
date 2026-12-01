@@ -101,6 +101,25 @@ public class QuestingTest
 	}
 
 	@Test
+	public void onlyXpLampsAndBooksGlow()
+	{
+		assertTrue(ImmersiveQuestingPlugin.isXpItem("Antique lamp"));
+		assertTrue(ImmersiveQuestingPlugin.isXpItem("Lamp"));
+		assertTrue(ImmersiveQuestingPlugin.isXpItem("Book of knowledge"));
+		assertTrue(!ImmersiveQuestingPlugin.isXpItem("Oil lamp"));
+		assertTrue(!ImmersiveQuestingPlugin.isXpItem("Bullseye lamp"));
+		assertTrue(!ImmersiveQuestingPlugin.isXpItem(null));
+	}
+
+	@Test
+	public void previewCyclesThroughEverySize()
+	{
+		assertEquals(ImmersiveQuestingPlugin.PREVIEW_QUESTS.length, ImmersiveQuestingPlugin.PREVIEW_POINTS.length);
+		assertEquals(ImmersiveQuestingPlugin.PREVIEW_QUESTS.length, ImmersiveQuestingPlugin.PREVIEW_CAPE.length);
+		assertTrue("the last preview is the Quest cape", ImmersiveQuestingPlugin.PREVIEW_CAPE[ImmersiveQuestingPlugin.PREVIEW_CAPE.length - 1]);
+	}
+
+	@Test
 	public void bugReportsCarryTheVersion()
 	{
 		String link = QuestingPanel.bugLink();
