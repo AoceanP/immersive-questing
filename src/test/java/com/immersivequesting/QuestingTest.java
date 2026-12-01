@@ -155,6 +155,14 @@ public class QuestingTest
 	}
 
 	@Test
+	public void oldTicksNeverCountAsRecent()
+	{
+		assertTrue(ImmersiveQuestingPlugin.close(100, 102, 3));
+		assertTrue(!ImmersiveQuestingPlugin.close(100, 110, 3));
+		assertTrue("never is never recent", !ImmersiveQuestingPlugin.close(ImmersiveQuestingPlugin.NEVER, -98, 3));
+	}
+
+	@Test
 	public void bugReportsCarryTheVersion()
 	{
 		String link = QuestingPanel.bugLink();

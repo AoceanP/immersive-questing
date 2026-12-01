@@ -65,6 +65,34 @@ import net.runelite.client.ui.overlay.OverlayPosition;
 class QuestOverlay extends Overlay
 {
 
+	/** Each particle's colour, with its most solid opacity as the alpha. shade() fades it. */
+	private static final Color CHIP_COLOUR = new Color(178, 132, 74, 230); // wood chips
+	private static final Color SPARK_TRAIL_COLOUR = new Color(255, 205, 90, 220); // a spark's streak
+	private static final Color SPARK_HEAD_COLOUR = new Color(255, 250, 220, 240); // a spark's bright tip
+	private static final Color DUST_COLOUR = new Color(205, 195, 180, 90); // dust clouds
+	private static final Color SMOKE_COLOUR = new Color(50, 46, 44, 150); // smoke
+	private static final Color STEAM_COLOUR = new Color(245, 248, 255, 80); // steam
+	private static final Color DROPLET_COLOUR = new Color(205, 232, 255, 210); // water droplets
+	private static final Color EMBER_GLOW_COLOUR = new Color(255, 160, 60, 160); // an ember's glow
+	private static final Color EMBER_CORE_COLOUR = new Color(255, 220, 140, 230); // an ember's core
+	private static final Color BUBBLE_COLOUR = new Color(190, 240, 210, 200); // bubbles
+	private static final Color BUBBLE_SHINE_COLOUR = new Color(255, 255, 255, 180); // a bubble's shine
+	private static final Color GLINT_COLOUR = new Color(255, 236, 170, 230); // glints and stars
+	private static final Color LEAF_COLOUR = new Color(110, 170, 80, 230); // leaves
+	private static final Color MOTE_GLOW_COLOUR = new Color(255, 240, 190, 150); // a mote's halo
+	private static final Color MOTE_CORE_COLOUR = new Color(255, 255, 235, 230); // a mote's core
+	private static final Color MAGIC_GLOW_COLOUR = new Color(120, 255, 130, 170); // magic's glow
+	private static final Color MAGIC_CORE_COLOUR = new Color(220, 255, 220, 240); // magic's core
+	private static final Color SOIL_COLOUR = new Color(96, 70, 44, 230); // soil
+	private static final Color STONE_COLOUR = new Color(132, 126, 118, 235); // stone chips
+	private static final Color FALLING_LEAF_COLOUR = new Color(96, 152, 64, 230); // falling leaves
+	private static final Color SHAVING_COLOUR = new Color(214, 176, 112, 220); // wood shavings
+	/** Particles fade in over this first part of their life, and start fading out at this point. */
+	static final double FADE_IN = 0.08;
+	static final double FADE_OUT_FROM = 0.66;
+	/** A spark's streak is as long as the distance it covers in this many seconds. */
+	static final double SPARK_TAIL_SECONDS = 0.03;
+
 	/** How long an item pop lasts, in seconds. */
 	static final double POP_SECONDS = 1.3;
 	/** How high a pop starts above where it was placed, and how far it rises. */
@@ -171,7 +199,7 @@ class QuestOverlay extends Overlay
 	}
 
 	/** At most this many pops at once, so a fast activity doesn't stack a tower of them. */
-	static final int MAX_POPS = 6;
+	static final int MAX_POPS = 8;
 	/** Pops starting this close together (seconds) share the screen, so they take separate rows. */
 	static final double TOGETHER_SECONDS = 1.0;
 	/** How far apart the rows are, in pixels. */
@@ -301,6 +329,21 @@ class QuestOverlay extends Overlay
 	}
 
 	/**
+	 * WHAT: One of the named particle colours, faded.
+	 * FUNCTION: It keeps the colour's red, green and blue, and sets its alpha to base.getAlpha() * fraction, so 1 is as
+	 * solid as that particle gets and 0 is invisible.
+	 * WHY: Every particle fades in and out; this keeps each colour named in one place.
+	 * PRE: fraction is 0 to 1.
+	 * POST: Nothing changes.
+	 * RETURN: the faded colour
+	 * THROWS: Nothing.
+	 */
+	private static Color shade(Color base, double fraction)
+	{
+		return new Color(base.getRed(), base.getGreen(), base.getBlue(), (int) (base.getAlpha() * fraction));
+	}
+
+	/**
 	 * WHAT: Makes a see-through colour from a hex colour and an alpha.
 	 * FUNCTION: It splits 0xRRGGBB into red, green and blue with shifts, and turns alpha (0 to 1) into 0 to 255.
 	 * WHY: Ripples and glows carry their own colour and fade, so they need a colour with a changing alpha.
@@ -335,7 +378,7 @@ class QuestOverlay extends Overlay
 		}
 		double life = p.progress();
 		// Fade in quickly, fade out over the last third.
-		float alpha = (float) (Math.min(1, life / 0.08) * (life > 0.66 ? 1 - (life - 0.66) / 0.34 : 1));
+		float alpha = (float) (Math.min(1, life / FADE_IN) * (life > FADE_OUT_FROM ? 1 - (life - FADE_OUT_FROM) / (1 - FADE_OUT_FROM) : 1));
 		int x = at.getX();
 		int y = at.getY();
 		switch (p.kind)
@@ -345,21 +388,21 @@ class QuestOverlay extends Overlay
 				AffineTransform t = g.getTransform();
 				g.translate(x, y);
 				g.rotate(p.age * p.spin);
-				g.setColor(new Color(178, 132, 74, (int) (230 * alpha)));
+				g.setColor(shade(CHIP_COLOUR, alpha));
 				g.fillRect(-3, -1, 6, 3);
 				g.setTransform(t);
 				break;
 			}
 			case SPARK:
 			{
-				Point tail = project(p.x - p.vx * 0.03, p.y - p.vy * 0.03, p.z - p.vz * 0.03);
+				Point tail = project(p.x - p.vx * SPARK_TAIL_SECONDS, p.y - p.vy * SPARK_TAIL_SECONDS, p.z - p.vz * SPARK_TAIL_SECONDS);
 				g.setStroke(new BasicStroke(p.size, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-				g.setColor(new Color(255, 205, 90, (int) (220 * alpha)));
+				g.setColor(shade(SPARK_TRAIL_COLOUR, alpha));
 				if (tail != null)
 				{
 					g.draw(new Line2D.Double(tail.getX(), tail.getY(), x, y));
 				}
-				g.setColor(new Color(255, 250, 220, (int) (240 * alpha)));
+				g.setColor(shade(SPARK_HEAD_COLOUR, alpha));
 				g.fill(new Ellipse2D.Double(x - 1, y - 1, 2, 2));
 				break;
 			}
@@ -367,7 +410,7 @@ class QuestOverlay extends Overlay
 			{
 				double r = p.size * (0.6 + life);
 				g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), (float) r, new float[]{0f, 1f},
-					new Color[]{new Color(205, 195, 180, (int) (90 * alpha)), new Color(205, 195, 180, 0)}));
+					new Color[]{shade(DUST_COLOUR, alpha), shade(DUST_COLOUR, 0)}));
 				g.fill(new Ellipse2D.Double(x - r, y - r, r * 2, r * 2));
 				break;
 			}
@@ -377,31 +420,31 @@ class QuestOverlay extends Overlay
 				// Puffs that swell as they rise: white steam, or dark smoke.
 				boolean smoke = p.kind == Particles.Kind.SMOKE;
 				double r = p.size * (0.5 + life * (smoke ? 1.5 : 1.2));
-				Color c = smoke ? new Color(50, 46, 44, (int) (150 * alpha)) : new Color(245, 248, 255, (int) (80 * alpha));
+				Color c = smoke ? shade(SMOKE_COLOUR, alpha) : shade(STEAM_COLOUR, alpha);
 				g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), (float) r, new float[]{0f, 1f},
 					new Color[]{c, new Color(c.getRed(), c.getGreen(), c.getBlue(), 0)}));
 				g.fill(new Ellipse2D.Double(x - r, y - r, r * 2, r * 2));
 				break;
 			}
 			case DROPLET:
-				g.setColor(new Color(205, 232, 255, (int) (210 * alpha)));
+				g.setColor(shade(DROPLET_COLOUR, alpha));
 				g.fill(new Ellipse2D.Double(x - 1.2, y - 1.2, 2.4, 2.4));
 				break;
 			case EMBER:
 			{
 				float pulse = (float) Math.sin(life * Math.PI);
 				g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), 4f, new float[]{0f, 1f},
-					new Color[]{new Color(255, 160, 60, (int) (160 * pulse)), new Color(255, 160, 60, 0)}));
+					new Color[]{shade(EMBER_GLOW_COLOUR, pulse), shade(EMBER_GLOW_COLOUR, 0)}));
 				g.fill(new Ellipse2D.Double(x - 4, y - 4, 8, 8));
-				g.setColor(new Color(255, 220, 140, (int) (230 * pulse)));
+				g.setColor(shade(EMBER_CORE_COLOUR, pulse));
 				g.fill(new Ellipse2D.Double(x - 1, y - 1, 2, 2));
 				break;
 			}
 			case BUBBLE:
 				g.setStroke(new BasicStroke(1f));
-				g.setColor(new Color(190, 240, 210, (int) (200 * alpha)));
+				g.setColor(shade(BUBBLE_COLOUR, alpha));
 				g.draw(new Ellipse2D.Double(x - p.size, y - p.size, p.size * 2, p.size * 2));
-				g.setColor(new Color(255, 255, 255, (int) (180 * alpha)));
+				g.setColor(shade(BUBBLE_SHINE_COLOUR, alpha));
 				g.fill(new Ellipse2D.Double(x - p.size * 0.5, y - p.size * 0.6, 1.2, 1.2));
 				break;
 			case GLINT:
@@ -410,7 +453,7 @@ class QuestOverlay extends Overlay
 				// A four-point twinkle that grows and shrinks.
 				double r = 1 + p.size * Math.sin(life * Math.PI);
 				g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-				g.setColor(new Color(255, 236, 170, (int) (230 * alpha)));
+				g.setColor(shade(GLINT_COLOUR, alpha));
 				g.draw(new Line2D.Double(x - r, y, x + r, y));
 				g.draw(new Line2D.Double(x, y - r, x, y + r));
 				break;
@@ -420,7 +463,7 @@ class QuestOverlay extends Overlay
 				AffineTransform t = g.getTransform();
 				g.translate(x, y);
 				g.rotate(p.age * p.spin);
-				g.setColor(new Color(110, 170, 80, (int) (230 * alpha)));
+				g.setColor(shade(LEAF_COLOUR, alpha));
 				g.fill(new Ellipse2D.Double(-3, -1.3, 6, 2.6));
 				g.setTransform(t);
 				break;
@@ -430,21 +473,21 @@ class QuestOverlay extends Overlay
 				// A soft halo with a bright core, breathing as it rises.
 				float glow = (float) Math.sin(life * Math.PI);
 				g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), 6f, new float[]{0f, 1f},
-					new Color[]{new Color(255, 240, 190, (int) (150 * glow)), new Color(255, 240, 190, 0)}));
+					new Color[]{shade(MOTE_GLOW_COLOUR, glow), shade(MOTE_GLOW_COLOUR, 0)}));
 				g.fill(new Ellipse2D.Double(x - 6, y - 6, 12, 12));
-				g.setColor(new Color(255, 255, 235, (int) (230 * glow)));
+				g.setColor(shade(MOTE_CORE_COLOUR, glow));
 				g.fill(new Ellipse2D.Double(x - 1.2, y - 1.2, 2.4, 2.4));
 				break;
 			}
 			case MAGIC:
 				g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), 4f, new float[]{0f, 1f},
-					new Color[]{new Color(120, 255, 130, (int) (170 * alpha)), new Color(120, 255, 130, 0)}));
+					new Color[]{shade(MAGIC_GLOW_COLOUR, alpha), shade(MAGIC_GLOW_COLOUR, 0)}));
 				g.fill(new Ellipse2D.Double(x - 4, y - 4, 8, 8));
-				g.setColor(new Color(220, 255, 220, (int) (240 * alpha)));
+				g.setColor(shade(MAGIC_CORE_COLOUR, alpha));
 				g.fill(new Ellipse2D.Double(x - 1, y - 1, 2, 2));
 				break;
 			case SOIL:
-				g.setColor(new Color(96, 70, 44, (int) (230 * alpha)));
+				g.setColor(shade(SOIL_COLOUR, alpha));
 				g.fill(new Ellipse2D.Double(x - 1.5, y - 1.5, 3, 3));
 				break;
 			case STONE:
@@ -452,7 +495,7 @@ class QuestOverlay extends Overlay
 				AffineTransform t = g.getTransform();
 				g.translate(x, y);
 				g.rotate(p.age * p.spin);
-				g.setColor(new Color(132, 126, 118, (int) (235 * alpha)));
+				g.setColor(shade(STONE_COLOUR, alpha));
 				g.fillRect(-2, -2, 4, 3);
 				g.setTransform(t);
 				break;
@@ -463,7 +506,7 @@ class QuestOverlay extends Overlay
 				AffineTransform t = g.getTransform();
 				g.translate(x + Math.sin(p.age * 3 + p.spin) * 6, y);
 				g.rotate(Math.sin(p.age * 2.5 + p.spin) * 0.9);
-				g.setColor(new Color(96, 152, 64, (int) (230 * alpha)));
+				g.setColor(shade(FALLING_LEAF_COLOUR, alpha));
 				g.fill(new Ellipse2D.Double(-3.5, -1.5, 7, 3));
 				g.setTransform(t);
 				break;
@@ -495,7 +538,7 @@ class QuestOverlay extends Overlay
 			}
 			default:
 				g.setStroke(new BasicStroke(1.4f));
-				g.setColor(new Color(214, 176, 112, (int) (220 * alpha)));
+				g.setColor(shade(SHAVING_COLOUR, alpha));
 				g.draw(new Arc2D.Double(x - 3.5, y - 2.5, 7, 5, p.spin * 20, 220, Arc2D.OPEN));
 				break;
 		}

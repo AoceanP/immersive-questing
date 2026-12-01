@@ -144,8 +144,9 @@ public class ComplianceTest
 		int at = plugin.indexOf("void previewCeremony(");
 		assertTrue("previewCeremony exists", at >= 0);
 		int body = plugin.indexOf('{', at);
-		assertTrue("previewCeremony must hop to the client thread",
-			plugin.indexOf("clientThread.invokeLater", body) == plugin.indexOf("clientThread", body));
+		String start = plugin.substring(body + 1, Math.min(plugin.length(), body + 40)).trim();
+		assertTrue("previewCeremony must hop to the client thread", start.startsWith("onClientThread(") || start.startsWith("clientThread.invokeLater"));
+		assertTrue("onClientThread hops to the client thread", plugin.contains("clientThread.invokeLater(() -> safely(what, job))"));
 	}
 
 	@Test

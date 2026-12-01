@@ -68,6 +68,8 @@ import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.ImageUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * WHAT: Immersive Questing: a golden ceremony when you finish a quest, and chat messages at quest point milestones.
@@ -90,6 +92,12 @@ import net.runelite.client.util.ImageUtil;
 )
 public class ImmersiveQuestingPlugin extends Plugin
 {
+	/** Logs at debug level only, as the Plugin Hub asks. */
+	private static final Logger LOG = LoggerFactory.getLogger(ImmersiveQuestingPlugin.class);
+	/** A tick that means "never", so an old value can't count as recent. */
+	static final int NEVER = -100;
+	/** At most this many reward items get a pop, so "Quest complete!" and the name are never pushed off. */
+	static final int MAX_REWARD_POPS = 3;
 	/** This release, for bug reports. A test keeps it equal to runelite-plugin.properties. */
 	static final String PLUGIN_VERSION = "1.0.0";
 	/** Where the sidebar button sits among the others; higher goes lower down. */
@@ -146,7 +154,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/** The height the rewards' glints start at. */
 	static final int REWARD_GLINT_HEIGHT = 240;
 	/** At most this many XP pops per quest, so a quest that gives lots of skills stays readable. */
-	static final int MAX_XP_POPS = 4;
+	static final int MAX_XP_POPS = 3;
 	/** How far apart XP pops start, in seconds, so they rise one after another. */
 	static final double XP_STAGGER_SECONDS = 0.05;
 	/** How long after the ceremony starts the first XP pop rises, after "Quest complete!" and the name. */
@@ -186,23 +194,23 @@ public class ImmersiveQuestingPlugin extends Plugin
 	// Items that arrived in the last few ticks, waiting to see if they're quest rewards.
 	private final List<Reward> recent = new ArrayList<>();
 	// When the quest scroll last opened, and how many rewards have flown for it.
-	private int ceremonyTick = -100;
+	private int ceremonyTick = NEVER;
 	private int rewardsFlown;
 	// The last quest the game said you completed, when it said so, and whether its name has popped yet.
 	private String questName;
-	private int nameTick = -100;
+	private int nameTick = NEVER;
 	private boolean namePopped = true;
 	// Your quest points last time, or -1 before the first reading.
 	private int lastPoints = -1;
 	// When a lamp or book last left your pack, and which preview the button shows next.
-	private int lampTick = -100;
+	private int lampTick = NEVER;
 	// Whether the last quest the game named was a miniquest.
 	private boolean miniquest;
 	private int previewStep;
 	// The quest points the last quest gave, when, whether that was every quest point, and whether the ceremony
 	// has already been sized for it.
 	private int lastGain;
-	private int gainTick = -100;
+	private int gainTick = NEVER;
 	private boolean gainReachedAll;
 	private boolean ceremonySized;
 	/** Percent to a multiplier: the Effect size slider is in percent. */
@@ -279,6 +287,61 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
+	 * WHAT: Runs a piece of the plugin and catches anything unexpected, so one surprise can't break the game client.
+	 * FUNCTION: job.run() does the work inside a try. A RuntimeException (a bug, or game data that wasn't what we
+	 * expected) is caught and logged at debug level with what, the name of the step, so it can be traced without
+	 * filling anyone's log. Errors like running out of memory are not caught; those should never be hidden.
+	 * WHY: Every event and button goes through here. It's a visual-only plugin, so the right response to a surprise is
+	 * to skip that one effect and carry on.
+	 * PRE: what names the step, for the log.
+	 * POST: The job has run, or was skipped after an error.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing; RuntimeExceptions are caught.
+	 */
+	private static void safely(String what, Runnable job)
+	{
+		try
+		{
+			job.run();
+		}
+		catch (RuntimeException e)
+		{
+			LOG.debug("Skipped {} after an error", what, e);
+		}
+	}
+
+	/**
+	 * WHAT: Runs a piece of the plugin on the client thread, inside safely().
+	 * FUNCTION: clientThread.invokeLater() moves the job to the client thread, where game data may be read, and
+	 * safely() catches anything unexpected there.
+	 * WHY: The panel's buttons run on Swing's thread, and shutting down tidies props that only the client thread may
+	 * touch.
+	 * PRE: Any thread.
+	 * POST: The job is queued.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void onClientThread(String what, Runnable job)
+	{
+		clientThread.invokeLater(() -> safely(what, job));
+	}
+
+	/**
+	 * WHAT: Whether two ticks are within a few ticks of each other.
+	 * FUNCTION: If either is NEVER it's false. Otherwise Math.abs(a - b) <= window.
+	 * WHY: Every "did these happen together?" check goes through here, so a remembered tick from before a hop (when
+	 * the game's tick counter starts again) can never look recent.
+	 * PRE: window is 0 or more.
+	 * POST: Nothing changes.
+	 * RETURN: true when they're close
+	 * THROWS: Nothing.
+	 */
+	static boolean close(int a, int b, int window)
+	{
+		return a != NEVER && b != NEVER && Math.abs(a - b) <= window;
+	}
+
+	/**
 	 * WHAT: Gives RuneLite the plugin's settings.
 	 * FUNCTION: configManager.getConfig(ImmersiveQuestingConfig.class) makes the settings object, and @Provides lets
 	 * RuneLite hand it to anything that asks.
@@ -343,7 +406,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 			clientToolbar.removeNavigation(navButton);
 		}
 		Props toClear = props;
-		clientThread.invokeLater(() ->
+		onClientThread("shutDown", () ->
 		{
 			if (toClear != null)
 			{
@@ -357,8 +420,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 
 	/**
 	 * WHAT: Forgets everything the plugin had noticed.
-	 * FUNCTION: It empties lastInventory, the waiting rewards and the quest name, and sets lastPoints back to -1 so
-	 * the next reading is taken as a starting point rather than a jump.
+	 * FUNCTION: It empties lastInventory, the waiting rewards and XP, and the quest name, sets every remembered tick
+	 * back to NEVER (the game's tick counter starts again after a hop, so an old tick could look recent), and sets
+	 * lastPoints back to -1 so the next reading is taken as a starting point rather than a jump.
 	 * WHY: After logging out or hopping, nothing from before is still true.
 	 * PRE: Client thread.
 	 * POST: The plugin starts fresh.
@@ -371,7 +435,16 @@ public class ImmersiveQuestingPlugin extends Plugin
 		recent.clear();
 		recentXp.clear();
 		lastXp.clear();
-		ceremonyTick = -100;
+		ceremonyTick = NEVER;
+		nameTick = NEVER;
+		lampTick = NEVER;
+		gainTick = NEVER;
+		lastGain = 0;
+		gainReachedAll = false;
+		ceremonySized = true;
+		miniquest = false;
+		rewardsFlown = 0;
+		xpPopped = 0;
 		questName = null;
 		namePopped = true;
 		lastPoints = -1;
@@ -391,20 +464,23 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
-		GameState state = event.getGameState();
-		if (state == GameState.LOGGED_IN)
+		safely("onGameStateChanged", () ->
 		{
-			return;
-		}
-		if (props != null)
-		{
-			props.clear(null);
-		}
-		overlay.clear();
-		if (state != GameState.LOADING)
-		{
-			resetState();
-		}
+			GameState state = event.getGameState();
+			if (state == GameState.LOGGED_IN)
+			{
+				return;
+			}
+			if (props != null)
+			{
+				props.clear(null);
+			}
+			overlay.clear();
+			if (state != GameState.LOADING)
+			{
+				resetState();
+			}
+		});
 	}
 
 	/**
@@ -420,10 +496,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onWidgetLoaded(WidgetLoaded event)
 	{
-		if (event.getGroupId() == InterfaceID.QUESTSCROLL || event.getGroupId() == InterfaceID.QUESTSCROLL_SPEEDRUN)
+		safely("onWidgetLoaded", () ->
 		{
-			ceremony();
-		}
+			if (event.getGroupId() == InterfaceID.QUESTSCROLL || event.getGroupId() == InterfaceID.QUESTSCROLL_SPEEDRUN)
+			{
+				ceremony();
+			}
+		});
 	}
 
 	/**
@@ -439,22 +518,25 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onChatMessage(ChatMessage event)
 	{
-		if (event.getType() != ChatMessageType.GAMEMESSAGE)
+		safely("onChatMessage", () ->
 		{
-			return;
-		}
-		String name = Milestones.completedQuest(event.getMessage());
-		if (name == null)
-		{
-			return;
-		}
-		questName = name;
-		nameTick = client.getTickCount();
-		miniquest = Milestones.isMiniquest(event.getMessage());
-		if (nameTick - ceremonyTick <= NAME_WAIT_TICKS && !namePopped)
-		{
-			popName();
-		}
+			if (event.getType() != ChatMessageType.GAMEMESSAGE)
+			{
+				return;
+			}
+			String name = Milestones.completedQuest(event.getMessage());
+			if (name == null)
+			{
+				return;
+			}
+			questName = name;
+			nameTick = client.getTickCount();
+			miniquest = Milestones.isMiniquest(event.getMessage());
+			if (close(nameTick, ceremonyTick, NAME_WAIT_TICKS) && !namePopped)
+			{
+				popName();
+			}
+		});
 	}
 
 	/**
@@ -471,38 +553,41 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onItemContainerChanged(ItemContainerChanged event)
 	{
-		if (event.getContainerId() != InventoryID.INV)
+		safely("onItemContainerChanged", () ->
 		{
-			return;
-		}
-		Map<Integer, Integer> now = counts(event.getItemContainer());
-		Map<Integer, Integer> before = lastInventory;
-		lastInventory = now;
-		if (before == null)
-		{
-			return;
-		}
-		int tick = client.getTickCount();
-		for (Map.Entry<Integer, Integer> e : before.entrySet())
-		{
-			if (now.getOrDefault(e.getKey(), 0) < e.getValue() && isXpItem(client.getItemDefinition(e.getKey()).getName()))
+			if (event.getContainerId() != InventoryID.INV)
 			{
-				lampTick = tick;
+				return;
 			}
-		}
-		recent.removeIf(r -> tick - r.tick > REWARD_TICKS);
-		for (Map.Entry<Integer, Integer> e : now.entrySet())
-		{
-			int gained = e.getValue() - before.getOrDefault(e.getKey(), 0);
-			if (gained > 0)
+			Map<Integer, Integer> now = counts(event.getItemContainer());
+			Map<Integer, Integer> before = lastInventory;
+			lastInventory = now;
+			if (before == null)
 			{
-				recent.add(new Reward(e.getKey(), gained, tick));
+				return;
 			}
-		}
-		if (tick - ceremonyTick <= REWARD_TICKS)
-		{
-			flyRewards();
-		}
+			int tick = client.getTickCount();
+			for (Map.Entry<Integer, Integer> e : before.entrySet())
+			{
+				if (now.getOrDefault(e.getKey(), 0) < e.getValue() && isXpItem(client.getItemDefinition(e.getKey()).getName()))
+				{
+					lampTick = tick;
+				}
+			}
+			recent.removeIf(r -> !close(tick, r.tick, REWARD_TICKS));
+			for (Map.Entry<Integer, Integer> e : now.entrySet())
+			{
+				int gained = e.getValue() - before.getOrDefault(e.getKey(), 0);
+				if (gained > 0)
+				{
+					recent.add(new Reward(e.getKey(), gained, tick));
+				}
+			}
+			if (close(tick, ceremonyTick, REWARD_TICKS))
+			{
+				flyRewards();
+			}
+		});
 	}
 
 	/**
@@ -520,25 +605,28 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onStatChanged(StatChanged event)
 	{
-		Integer before = lastXp.put(event.getSkill(), event.getXp());
-		if (before == null || event.getXp() <= before)
+		safely("onStatChanged", () ->
 		{
-			return;
-		}
-		int tick = client.getTickCount();
-		if (tick - lampTick <= LAMP_TICKS)
-		{
-			// XP from a lamp or book you just used: its own glow, not a quest reward.
-			lampTick = -100;
-			lampGlow(event.getSkill(), event.getXp() - before);
-			return;
-		}
-		recentXp.removeIf(g -> tick - g.tick > REWARD_TICKS);
-		recentXp.add(new XpGain(event.getSkill(), event.getXp() - before, tick));
-		if (tick - ceremonyTick <= REWARD_TICKS)
-		{
-			popXp();
-		}
+			Integer before = lastXp.put(event.getSkill(), event.getXp());
+			if (before == null || event.getXp() <= before)
+			{
+				return;
+			}
+			int tick = client.getTickCount();
+			if (close(tick, lampTick, LAMP_TICKS))
+			{
+				// XP from a lamp or book you just used: its own glow, not a quest reward.
+				lampTick = NEVER;
+				lampGlow(event.getSkill(), event.getXp() - before);
+				return;
+			}
+			recentXp.removeIf(g -> !close(tick, g.tick, REWARD_TICKS));
+			recentXp.add(new XpGain(event.getSkill(), event.getXp() - before, tick));
+			if (close(tick, ceremonyTick, REWARD_TICKS))
+			{
+				popXp();
+			}
+		});
 	}
 
 	/**
@@ -553,10 +641,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onVarbitChanged(VarbitChanged event)
 	{
-		if (event.getVarpId() == VarPlayerID.QP)
+		safely("onVarbitChanged", () ->
 		{
-			checkMilestones();
-		}
+			if (event.getVarpId() == VarPlayerID.QP)
+			{
+				checkMilestones();
+			}
+		});
 	}
 
 	/**
@@ -572,27 +663,31 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
-		if (!ImmersiveQuestingConfig.CONFIG_GROUP.equals(event.getGroup()) || !"showPanel".equals(event.getKey())
-			|| navButton == null)
+		safely("onConfigChanged", () ->
 		{
-			return;
-		}
-		if (config.showPanel())
-		{
-			clientToolbar.addNavigation(navButton);
-		}
-		else
-		{
-			clientToolbar.removeNavigation(navButton);
-		}
+			if (!ImmersiveQuestingConfig.CONFIG_GROUP.equals(event.getGroup()) || !"showPanel".equals(event.getKey())
+				|| navButton == null)
+			{
+				return;
+			}
+			if (config.showPanel())
+			{
+				clientToolbar.addNavigation(navButton);
+			}
+			else
+			{
+				clientToolbar.removeNavigation(navButton);
+			}
+		});
 	}
 
 	/**
 	 * WHAT: Plays the ceremony where you stand, a different size each click, for the panel's Preview button.
-	 * FUNCTION: clientThread.invokeLater() hops to the client thread, since the panel runs on Swing's. If you're logged
-	 * in, previewStep picks the next of PREVIEW_QUESTS: a one-point quest, Dragon Slayer II (5 points) or the Quest
-	 * cape. Setting lastGain, gainReachedAll and gainTick tells ceremony() how big to be. Then it sends down a sample
-	 * reward of PREVIEW_REWARD_COINS coins with flyReward(), and pops PREVIEW_XP Cooking XP.
+	 * FUNCTION: onClientThread() hops to the client thread, since the panel runs on Swing's. If you're logged in,
+	 * previewStep picks the next of PREVIEW_QUESTS: a one-point quest, Dragon Slayer II (5 points) or the Quest
+	 * cape. It plays burstAt() at that size with the pops, a sample reward of PREVIEW_REWARD_COINS coins and
+	 * PREVIEW_XP Cooking XP. It never touches the real ceremony's state, so items or XP you just got can't fly or pop
+	 * during a preview.
 	 * WHY: So you can see the whole ceremony without having to finish a quest.
 	 * PRE: Any thread.
 	 * POST: The ceremony plays when you're logged in.
@@ -601,32 +696,38 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 */
 	void previewCeremony()
 	{
-		clientThread.invokeLater(() ->
+		onClientThread("previewCeremony", () ->
 		{
-			if (client.getGameState() != GameState.LOGGED_IN)
+			Player player = client.getLocalPlayer();
+			if (client.getGameState() != GameState.LOGGED_IN || player == null || player.getLocalLocation() == null || props == null)
 			{
 				return;
 			}
 			int step = previewStep++ % PREVIEW_QUESTS.length;
-			questName = PREVIEW_QUESTS[step];
-			nameTick = client.getTickCount();
-			lastGain = PREVIEW_POINTS[step];
-			gainReachedAll = PREVIEW_CAPE[step];
-			gainTick = client.getTickCount();
-			ceremony();
+			WorldView wv = viewOf(player);
+			overlay.setView(wv.getId(), wv.getPlane());
+			props.setView(wv.getId());
+			LocalPoint at = player.getLocalLocation();
+			double now = seconds();
+			if (config.ceremony())
+			{
+				double scale = config.scaleWithQuest() ? Milestones.ceremonyScale(PREVIEW_POINTS[step], PREVIEW_CAPE[step]) : 1.0;
+				burstAt(at, effectSize() * scale);
+				overlay.addPop(new QuestOverlay.Pop(-1, "Quest complete!", at.getX(), at.getY(), wv.getPlane(), now));
+				overlay.addPop(new QuestOverlay.Pop(-1, PREVIEW_QUESTS[step], at.getX(), at.getY(), wv.getPlane(), now + NAME_DELAY_SECONDS));
+			}
 			if (config.rewardFlight())
 			{
-				flyReward(ItemID.COINS, PREVIEW_REWARD_COINS, 0);
+				flyReward(ItemID.COINS, PREVIEW_REWARD_COINS, 0, true);
 			}
-			Player player = client.getLocalPlayer();
-			if (config.xpPops() && player != null && player.getLocalLocation() != null)
+			if (config.xpPops())
 			{
-				LocalPoint at = player.getLocalLocation();
-				overlay.addPop(new QuestOverlay.Pop(-1, xpText(Skill.COOKING, PREVIEW_XP), at.getX(), at.getY(),
-					viewOf(player).getPlane(), seconds() + XP_DELAY_SECONDS));
+				overlay.addPop(new QuestOverlay.Pop(-1, xpText(Skill.COOKING, PREVIEW_XP), at.getX(), at.getY(), wv.getPlane(),
+					now + XP_DELAY_SECONDS));
 			}
 		});
 	}
+
 
 	/**
 	 * WHAT: Moves every prop, once a frame.
@@ -641,10 +742,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onBeforeRender(BeforeRender event)
 	{
-		if (props != null)
+		safely("onBeforeRender", () ->
 		{
-			props.update(seconds());
-		}
+			if (props != null)
+			{
+				props.update(seconds());
+			}
+		});
 	}
 
 	/**
@@ -660,10 +764,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onGameTick(GameTick event)
 	{
-		if (lastPoints < 0 && client.getGameState() == GameState.LOGGED_IN)
+		safely("onGameTick", () ->
 		{
-			lastPoints = client.getVarpValue(VarPlayerID.QP);
-		}
+			if (lastPoints < 0 && client.getGameState() == GameState.LOGGED_IN)
+			{
+				lastPoints = client.getVarpValue(VarPlayerID.QP);
+			}
+		});
 	}
 
 	/**
@@ -693,7 +800,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 		lastGain = points - before;
 		gainTick = client.getTickCount();
 		gainReachedAll = trusted > 0 && before < trusted && points >= trusted;
-		if (gainTick - ceremonyTick <= NAME_WAIT_TICKS && !ceremonySized)
+		if (close(gainTick, ceremonyTick, NAME_WAIT_TICKS) && !ceremonySized)
 		{
 			encore();
 		}
@@ -742,7 +849,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 		rewardsFlown = 0;
 		xpPopped = 0;
 		namePopped = false;
-		boolean gainKnown = Math.abs(gainTick - ceremonyTick) <= NAME_WAIT_TICKS;
+		boolean gainKnown = close(gainTick, ceremonyTick, NAME_WAIT_TICKS);
 		ceremonySized = gainKnown;
 		Player player = client.getLocalPlayer();
 		if (player == null || player.getLocalLocation() == null || props == null)
@@ -756,12 +863,12 @@ public class ImmersiveQuestingPlugin extends Plugin
 		if (config.ceremony())
 		{
 			// A miniquest gives no quest points, so it gets the small ceremony.
-			boolean mini = miniquest && Math.abs(nameTick - ceremonyTick) <= NAME_WAIT_TICKS;
+			boolean mini = miniquest && close(nameTick, ceremonyTick, NAME_WAIT_TICKS);
 			double size = effectSize() * (gainKnown ? questScale() : mini ? Milestones.SMALL_QUEST_SCALE : 1.0);
 			burstAt(at, size);
 			overlay.addPop(new QuestOverlay.Pop(-1, "Quest complete!", at.getX(), at.getY(), wv.getPlane(), seconds()));
 		}
-		if (questName != null && ceremonyTick - nameTick <= NAME_WAIT_TICKS)
+		if (questName != null && close(nameTick, ceremonyTick, NAME_WAIT_TICKS))
 		{
 			popName();
 		}
@@ -827,7 +934,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 
 	/**
 	 * WHAT: The Effect size slider as a multiplier.
-	 * FUNCTION: config.effectSize() / PERCENT turns 150% into 1.5.
+	 * FUNCTION: config.effectSize() is kept between MIN_EFFECT_SIZE and MAX_EFFECT_SIZE (a hand-edited settings file
+	 * could hold anything), then / PERCENT turns 150% into 1.5.
 	 * WHY: Every glow and burst is multiplied by it.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -836,7 +944,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 */
 	private double effectSize()
 	{
-		return config.effectSize() / PERCENT;
+		int clamped = Math.max(ImmersiveQuestingConfig.MIN_EFFECT_SIZE, Math.min(ImmersiveQuestingConfig.MAX_EFFECT_SIZE,
+			config.effectSize()));
+		return clamped / PERCENT;
 	}
 
 	/**
@@ -928,7 +1038,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 		int plane = viewOf(player).getPlane();
 		for (XpGain g : recentXp)
 		{
-			if (g.popped || Math.abs(g.tick - ceremonyTick) > REWARD_TICKS || xpPopped >= MAX_XP_POPS)
+			if (g.popped || !close(g.tick, ceremonyTick, REWARD_TICKS) || xpPopped >= MAX_XP_POPS)
 			{
 				continue;
 			}
@@ -995,12 +1105,12 @@ public class ImmersiveQuestingPlugin extends Plugin
 		while (it.hasNext())
 		{
 			Reward r = it.next();
-			if (r.flown || Math.abs(r.tick - ceremonyTick) > REWARD_TICKS || rewardsFlown >= MAX_REWARDS)
+			if (r.flown || !close(r.tick, ceremonyTick, REWARD_TICKS) || rewardsFlown >= MAX_REWARDS)
 			{
 				continue;
 			}
 			r.flown = true;
-			flyReward(r.itemId, r.quantity, rewardsFlown++);
+			flyReward(r.itemId, r.quantity, rewardsFlown, rewardsFlown++ < MAX_REWARD_POPS);
 		}
 	}
 
@@ -1008,14 +1118,15 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * WHAT: One reward floats down out of the light and into your hands.
 	 * FUNCTION: angle spreads each reward around a ring REWARD_SPREAD wide, REWARD_START_HEIGHT above you. The launch is
 	 * delayed by index * REWARD_STAGGER_SECONDS so they come down one after another. It spins, grows in, and shrinks
-	 * away as it reaches HAND_HEIGHT. A few glints sparkle where it appears, and a "+5 Coins" style pop rises at the same moment.
+	 * away as it reaches HAND_HEIGHT. A few glints sparkle where it appears, and for the first MAX_REWARD_POPS rewards (showPop) a "+5 Coins" style pop
+	 * rises at the same moment.
 	 * WHY: The reward is the payoff, so you see it arrive.
 	 * PRE: Client thread. index is which reward this is, starting at 0.
 	 * POST: A prop, particles and a pop are added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void flyReward(int itemId, int quantity, int index)
+	private void flyReward(int itemId, int quantity, int index, boolean showPop)
 	{
 		Player player = client.getLocalPlayer();
 		if (player == null || player.getLocalLocation() == null || props == null)
@@ -1038,9 +1149,12 @@ public class ImmersiveQuestingPlugin extends Plugin
 		}
 		overlay.getParticles().burst(Particles.Kind.GLINT, fromX, fromY, REWARD_GLINT_HEIGHT, REWARD_GLINTS,
 			effectSize());
-		String name = client.getItemDefinition(itemId).getName();
-		overlay.addPop(new QuestOverlay.Pop(itemId, "+" + Math.max(1, quantity) + " " + name, at.getX(), at.getY(),
-			wv.getPlane(), now));
+		if (showPop)
+		{
+			String name = client.getItemDefinition(itemId).getName();
+			overlay.addPop(new QuestOverlay.Pop(itemId, "+" + Math.max(1, quantity) + " " + name, at.getX(), at.getY(),
+				wv.getPlane(), now));
+		}
 	}
 
 	/**

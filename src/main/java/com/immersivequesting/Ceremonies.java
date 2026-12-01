@@ -73,6 +73,8 @@ final class Ceremonies
 	static final int STAR_HEIGHT = 300;
 	static final double STAR_SPREAD = 140;
 	static final int STAR_GLINTS = 7;
+	/** Starfall: stars land in this many rings around you, from close in to STAR_SPREAD out. */
+	static final int STAR_RINGS = 3;
 	/** Starfall: motes rising from your feet. */
 	static final int RISING_MOTES = 20;
 
@@ -192,7 +194,7 @@ final class Ceremonies
 		for (int i = 0; i < waves; i++)
 		{
 			double angle = i * GOLDEN_ANGLE;
-			double reach = STAR_SPREAD * (i % 3 + 1) / 3.0;
+			double reach = STAR_SPREAD * (i % STAR_RINGS + 1) / STAR_RINGS;
 			double sx = x + Math.cos(angle) * reach;
 			double sy = y + Math.sin(angle) * reach;
 			p.after(i * STAR_GAP_SECONDS, () -> p.burst(Particles.Kind.STAR, sx, sy, STAR_HEIGHT, STAR_GLINTS, 1));

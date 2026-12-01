@@ -63,6 +63,24 @@ final class Props
 	 * THROWS: Nothing.
 	 */
 	static final int HEAT_STEPS = 8;
+	/** The shortest a flight can be, in seconds, so a zero-length one can't divide by zero. */
+	static final double MIN_FLIGHT_SECONDS = 0.001;
+	/** How long a clearing prop takes to shrink away, and the gap before the next one starts shrinking. */
+	static final double SHRINK_SECONDS = 0.35;
+	static final double SHRINK_STAGGER_SECONDS = 0.05;
+	/** Growing in: starts at this size, overshoots to the peak at this point of the grow, then settles to full size. */
+	static final double GROW_START_SIZE = 0.3;
+	static final double GROW_PEAK_SIZE = 1.12;
+	static final double GROW_PEAK_AT = 0.7;
+	/** Landing: the hop starts this far through the flight and rises this high, fading out. */
+	static final double LAND_HOP_FROM = 0.7;
+	static final double LAND_HOP_HEIGHT = 10;
+	/** A nudge (when something lands on a pile): how long the hop lasts and how high it goes. */
+	static final double NUDGE_SECONDS = 0.35;
+	static final double NUDGE_HEIGHT = 4;
+	/** A prop's size changes in this many steps, so the model cache stays small, and is never drawn smaller than this. */
+	static final int SIZE_STEPS = 8;
+	static final int MIN_MODEL_SCALE = 16;
 
 	/**
 	 * WHAT: What a prop belongs to: a PILE, a BASKET, or FLOATING (just passing through).
@@ -417,7 +435,7 @@ final class Props
 		p.toZ = toZ;
 		p.peak = peak;
 		p.start = now;
-		p.duration = Math.max(0.001, duration);
+		p.duration = Math.max(MIN_FLIGHT_SECONDS, duration);
 		p.bounce = bounce;
 		p.baseOrientation = orientation;
 		place(p, fromX, fromY, fromZ);
@@ -456,7 +474,7 @@ final class Props
 	 */
 	static void then(Prop p, double at, double x, double y, double z, double peak, double duration)
 	{
-		p.legs.addLast(new double[]{at, x, y, z, peak, Math.max(0.001, duration)});
+		p.legs.addLast(new double[]{at, x, y, z, peak, Math.max(MIN_FLIGHT_SECONDS, duration)});
 	}
 
 	/**
@@ -500,8 +518,8 @@ final class Props
 			{
 				p.group = Group.FLOATING;
 				p.pile = -1;
-				p.expires = Math.min(p.expires, now + 0.35 + i * 0.05);
-				p.shrinkOut = 0.35;
+				p.expires = Math.min(p.expires, now + SHRINK_SECONDS + i * SHRINK_STAGGER_SECONDS);
+				p.shrinkOut = SHRINK_SECONDS;
 				i++;
 			}
 		}
@@ -544,8 +562,8 @@ final class Props
 			if (p.group == group)
 			{
 				p.group = Group.FLOATING;
-				p.expires = Math.min(p.expires, now + 0.35 + i * 0.05);
-				p.shrinkOut = 0.35;
+				p.expires = Math.min(p.expires, now + SHRINK_SECONDS + i * SHRINK_STAGGER_SECONDS);
+				p.shrinkOut = SHRINK_SECONDS;
 				i++;
 			}
 		}
@@ -587,7 +605,8 @@ final class Props
 		if (growIn > 0 && age < growIn)
 		{
 			double u = Motion.clamp(age / growIn);
-			k = u < 0.7 ? 0.3 + 0.82 * Motion.smooth(u / 0.7) : 1.12 - 0.12 * Motion.smooth((u - 0.7) / 0.3);
+			k = u < GROW_PEAK_AT ? GROW_START_SIZE + (GROW_PEAK_SIZE - GROW_START_SIZE) * Motion.smooth(u / GROW_PEAK_AT)
+				: GROW_PEAK_SIZE - (GROW_PEAK_SIZE - 1) * Motion.smooth((u - GROW_PEAK_AT) / (1 - GROW_PEAK_AT));
 		}
 		if (shrinkOut > 0 && left < shrinkOut)
 		{
@@ -657,11 +676,11 @@ final class Props
 				double x = Motion.lerp(p.fromX, p.toX, move);
 				double y = Motion.lerp(p.fromY, p.toY, move);
 				double z = Motion.lerp(p.fromZ, p.toZ, move) + Motion.arcHeight(u, p.peak);
-				if (p.bounce && u >= 0.7)
+				if (p.bounce && u >= LAND_HOP_FROM)
 				{
 					// A small hop as it lands, fading out.
-					double b = (u - 0.7) / 0.3;
-					z = p.toZ + Math.abs(Math.sin(b * Math.PI * 2)) * 10 * (1 - b);
+					double b = (u - LAND_HOP_FROM) / (1 - LAND_HOP_FROM);
+					z = p.toZ + Math.abs(Math.sin(b * Math.PI * 2)) * LAND_HOP_HEIGHT * (1 - b);
 				}
 				place(p, x, y, z);
 				if (u >= 1)
@@ -672,7 +691,7 @@ final class Props
 			}
 			else if (p.nudgeStart >= 0 && now >= p.nudgeStart)
 			{
-				double v = (now - p.nudgeStart) / 0.35;
+				double v = (now - p.nudgeStart) / NUDGE_SECONDS;
 				if (v >= 1)
 				{
 					p.nudgeStart = -1;
@@ -680,7 +699,7 @@ final class Props
 				}
 				else
 				{
-					place(p, p.toX, p.toY, p.toZ + Math.abs(Math.sin(v * Math.PI * 2)) * 4 * (1 - v));
+					place(p, p.toX, p.toY, p.toZ + Math.abs(Math.sin(v * Math.PI * 2)) * NUDGE_HEIGHT * (1 - v));
 				}
 			}
 			if (p.heatModels != null)
@@ -703,11 +722,11 @@ final class Props
 			if (p.itemId > 0 && p.heatModels == null)
 			{
 				// Ten sizes at most per item, so the model cache stays small.
-				int step = (int) Math.round(size(now - p.start, p.expires - now, p.growIn, p.shrinkOut) * 8);
+				int step = (int) Math.round(size(now - p.start, p.expires - now, p.growIn, p.shrinkOut) * SIZE_STEPS);
 				if (step != p.shownSize)
 				{
 					p.shownSize = step;
-					Model m = step <= 0 ? null : itemModel(p.itemId, Math.max(16, p.scale * step / 8), p.golden ? -1 : 0);
+					Model m = step <= 0 ? null : itemModel(p.itemId, Math.max(MIN_MODEL_SCALE, p.scale * step / SIZE_STEPS), p.golden ? -1 : 0);
 					if (m != null)
 					{
 						p.object.setModel(m);

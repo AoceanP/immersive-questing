@@ -45,6 +45,8 @@ import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
 import net.runelite.client.util.LinkBrowser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * WHAT: The sidebar panel: the plugin's name, a Preview button, and Report bug and Suggest buttons.
@@ -60,6 +62,8 @@ import net.runelite.client.util.LinkBrowser;
  */
 class QuestingPanel extends PluginPanel
 {
+	/** Logs at debug level only, as the Plugin Hub asks. */
+	private static final Logger LOG = LoggerFactory.getLogger(QuestingPanel.class);
 	/** The page for a new GitHub issue on this plugin. */
 	private static final String ISSUES_LINK = "https://github.com/AoceanP/immersive-questing/issues/new";
 	/** The darker colour behind buttons. */
@@ -266,7 +270,8 @@ class QuestingPanel extends PluginPanel
 	/**
 	 * WHAT: A rounded button that lights up under the mouse and runs an action when clicked.
 	 * FUNCTION: A RoundLabel styled as a button. On hover it turns HOVER_COLOUR and back to BUTTON_COLOUR when the
-	 * mouse leaves. On release it runs onClick, but only for a left click that's still on the button.
+	 * mouse leaves. On release it runs onClick, but only for a left click that's still on the button, and catches
+	 * anything that goes wrong so one failing button can't break the panel.
 	 * WHY: Swing's own buttons don't match RuneLite's dark look.
 	 * PRE: Swing thread.
 	 * POST: Nothing changes.
@@ -301,7 +306,15 @@ class QuestingPanel extends PluginPanel
 			{
 				if (b.contains(e.getPoint()) && e.getButton() == MouseEvent.BUTTON1)
 				{
-					onClick.run();
+					try
+					{
+						onClick.run();
+					}
+					catch (RuntimeException ex)
+					{
+						// A button that fails (say, no web browser for Report bug) mustn't break the panel.
+						LOG.debug("Panel button {} failed", text, ex);
+					}
 				}
 			}
 		});
