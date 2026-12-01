@@ -37,7 +37,9 @@ import java.awt.geom.RoundRectangle2D;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JSlider;
 import javax.swing.SwingConstants;
+import net.runelite.client.config.ConfigManager;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
@@ -75,10 +77,12 @@ class QuestingPanel extends PluginPanel
 	/** Padding inside a button, top and bottom then left and right. */
 	private static final int BUTTON_PAD_Y = 4;
 	private static final int BUTTON_PAD_X = 6;
+	/** The slider moves in steps of this many percent. */
+	private static final int SLIDER_STEP = 5;
 
 	/**
 	 * WHAT: Builds the panel.
-	 * FUNCTION: A DynamicGridLayout stacks the rows: the title in bold() with a small line under it, the Preview
+	 * FUNCTION: A DynamicGridLayout stacks the rows: the title in bold() with a small line under it, the Effect size slider, the Preview
 	 * ceremony button wired to plugin::previewCeremony, then a two-column row with Report bug and Suggest, which
 	 * open their links with LinkBrowser.browse().
 	 * WHY: Built once when the plugin starts.
@@ -87,7 +91,7 @@ class QuestingPanel extends PluginPanel
 	 * RETURN: Nothing (a constructor).
 	 * THROWS: Nothing.
 	 */
-	QuestingPanel(ImmersiveQuestingPlugin plugin)
+	QuestingPanel(ImmersiveQuestingPlugin plugin, ImmersiveQuestingConfig config, ConfigManager configManager)
 	{
 		super(false);
 		setLayout(new BorderLayout());
@@ -103,6 +107,8 @@ class QuestingPanel extends PluginPanel
 		titles.add(label("Visual only. Only you can see it.", SUBTLE_COLOUR, false));
 		stack.add(titles);
 
+		stack.add(slider(config, configManager));
+
 		stack.add(button("Preview ceremony", "Plays the quest complete ceremony where you stand", plugin::previewCeremony));
 
 		JPanel feedback = new JPanel(new GridLayout(1, 2, BUTTON_GAP, 0));
@@ -114,6 +120,44 @@ class QuestingPanel extends PluginPanel
 		stack.add(feedback);
 
 		add(stack, BorderLayout.NORTH);
+	}
+
+	/**
+	 * WHAT: The Effect size slider, from 25% to 300%, with its value shown beside its name.
+	 * FUNCTION: A JSlider runs from MIN_EFFECT_SIZE to MAX_EFFECT_SIZE, starting at config.effectSize(). While you drag,
+	 * the label beside "Effect size" follows it. When you let go (getValueIsAdjusting() is false), the value is rounded
+	 * to the nearest SLIDER_STEP and saved with configManager.setConfiguration(), so it's the same setting as in
+	 * RuneLite's settings.
+	 * WHY: A slider is the quickest way to make every effect bigger or smaller.
+	 * PRE: Swing thread.
+	 * POST: Nothing changes until you move it.
+	 * RETURN: the slider row
+	 * THROWS: Nothing.
+	 */
+	private static JPanel slider(ImmersiveQuestingConfig config, ConfigManager configManager)
+	{
+		JPanel row = new JPanel(new BorderLayout(0, BUTTON_GAP));
+		row.setOpaque(false);
+		JLabel value = label(config.effectSize() + "%", Color.WHITE, false);
+		JPanel top = new JPanel(new BorderLayout());
+		top.setOpaque(false);
+		top.add(label("Effect size", SUBTLE_COLOUR, false), BorderLayout.WEST);
+		top.add(value, BorderLayout.EAST);
+		row.add(top, BorderLayout.NORTH);
+		JSlider bar = new JSlider(ImmersiveQuestingConfig.MIN_EFFECT_SIZE, ImmersiveQuestingConfig.MAX_EFFECT_SIZE, config.effectSize());
+		bar.setOpaque(false);
+		bar.setToolTipText("How big every effect is");
+		bar.addChangeListener(e ->
+		{
+			int v = Math.round(bar.getValue() / (float) SLIDER_STEP) * SLIDER_STEP;
+			value.setText(v + "%");
+			if (!bar.getValueIsAdjusting())
+			{
+				configManager.setConfiguration(ImmersiveQuestingConfig.CONFIG_GROUP, "effectSize", v);
+			}
+		});
+		row.add(bar, BorderLayout.CENTER);
+		return row;
 	}
 
 	/**

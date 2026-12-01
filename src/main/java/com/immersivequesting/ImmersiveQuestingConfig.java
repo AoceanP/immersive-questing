@@ -27,6 +27,8 @@ package com.immersivequesting;
 import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
+import net.runelite.client.config.Range;
+import net.runelite.client.config.Units;
 
 /**
  * WHAT: Every setting Immersive Questing has.
@@ -45,66 +47,9 @@ public interface ImmersiveQuestingConfig extends Config
 	/** The name every setting is saved under. Never change it, or people lose their settings. */
 	String CONFIG_GROUP = "immersivequesting";
 
-	/**
-	 * WHAT: How many particles the ceremony makes.
-	 * FUNCTION: Each value has the label you see and a multiplier: 0.5, 1.0 or 1.8.
-	 * WHY: Some like a big burst, some like it quiet.
-	 * PRE: Not applicable.
-	 * POST: Not applicable.
-	 * RETURN: Not applicable.
-	 * THROWS: Nothing.
-	 */
-	enum Amount
-	{
-		SUBTLE("Subtle", 0.5), NORMAL("Normal", 1.0), LOTS("Lots", 1.8);
-
-		private final String label;
-		private final double scale;
-
-		/**
-		 * WHAT: Sets up one option.
-		 * FUNCTION: It stores the values each option above is listed with.
-		 * WHY: Each constant passes its own label and multiplier.
-		 * PRE: scale is more than 0.
-		 * POST: The option is ready to use.
-		 * RETURN: Nothing (a constructor).
-		 * THROWS: Nothing.
-		 */
-		Amount(String label, double scale)
-		{
-			this.label = label;
-			this.scale = scale;
-		}
-
-		/**
-		 * WHAT: How much this option scales the particles.
-		 * FUNCTION: return scale; hands back the multiplier.
-		 * WHY: Every burst in the ceremony is multiplied by it.
-		 * PRE: None.
-		 * POST: Nothing changes.
-		 * RETURN: 0.5, 1.0 or 1.8
-		 * THROWS: Nothing.
-		 */
-		double getScale()
-		{
-			return scale;
-		}
-
-		/**
-		 * WHAT: The text shown for this option.
-		 * FUNCTION: return label; so the dropdown shows "Normal" instead of NORMAL.
-		 * WHY: It reads nicer in the settings.
-		 * PRE: None.
-		 * POST: Nothing changes.
-		 * RETURN: the label
-		 * THROWS: Nothing.
-		 */
-		@Override
-		public String toString()
-		{
-			return label;
-		}
-	}
+	/** The smallest and biggest the Effect size slider goes, in percent. */
+	int MIN_EFFECT_SIZE = 25;
+	int MAX_EFFECT_SIZE = 300;
 
 	/**
 	 * WHAT: The quest complete ceremony: golden light, sparkles and the quest's name rising over you.
@@ -182,17 +127,50 @@ public interface ImmersiveQuestingConfig extends Config
 	}
 
 	/**
-	 * WHAT: How many particles the ceremony makes: Subtle, Normal or Lots.
-	 * FUNCTION: RuneLite calls this to read what you picked. return Amount.NORMAL; is the default.
-	 * WHY: Lets people dial the effect up or down.
+	 * WHAT: How big every effect is, from 25% to 300%. It's a slider in the sidebar panel.
+	 * FUNCTION: RuneLite calls this to read what you picked. return 100; is the default. The @Range keeps it between
+	 * MIN_EFFECT_SIZE and MAX_EFFECT_SIZE, and the plugin multiplies every glow and burst by it.
+	 * WHY: Some like a huge celebration, some like it quiet; this lets anyone tune it.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: your choice, in percent
+	 * THROWS: Nothing.
+	 */
+	@Range(min = MIN_EFFECT_SIZE, max = MAX_EFFECT_SIZE)
+	@Units(Units.PERCENT)
+	@ConfigItem(keyName = "effectSize", name = "Effect size", description = "How big every effect is, from 25% to 300%. Also a slider in the sidebar panel.", position = 3)
+	default int effectSize()
+	{
+		return 100;
+	}
+
+	/**
+	 * WHAT: Bigger quests get a bigger ceremony.
+	 * FUNCTION: RuneLite calls this to read what you picked. return true; is the default.
+	 * WHY: A one-point quest and Dragon Slayer shouldn't feel the same; the Quest cape gets the biggest of all.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: your choice
 	 * THROWS: Nothing.
 	 */
-	@ConfigItem(keyName = "amount", name = "Effect amount", description = "How many particles the ceremony makes", position = 3)
-	default Amount amount()
+	@ConfigItem(keyName = "scaleWithQuest", name = "Scale with the quest", description = "Quests that give more quest points get a bigger ceremony, and the Quest cape the biggest", position = 6)
+	default boolean scaleWithQuest()
 	{
-		return Amount.NORMAL;
+		return true;
+	}
+
+	/**
+	 * WHAT: The ring that spreads across the ground around you during a ceremony.
+	 * FUNCTION: RuneLite calls this to read what you picked. return true; is the default.
+	 * WHY: Some people don't like the circles (it was asked for in Immersive Skilling too), so they can be hidden.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: your choice
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "groundRings", name = "Ground rings", description = "The ring that spreads across the ground around you. Turn off to hide it; everything else still plays.", position = 7)
+	default boolean groundRings()
+	{
+		return true;
 	}
 }

@@ -50,6 +50,16 @@ final class Milestones
 	/** Every this many quest points is a round-number milestone. */
 	static final int ROUND_STEP = 50;
 
+	/** How big the ceremony is for a small (1 point), normal (2 to 3), big (4) and huge (5 or more) quest, and the Quest cape. */
+	static final double SMALL_QUEST_SCALE = 0.7;
+	static final double NORMAL_QUEST_SCALE = 1.0;
+	static final double BIG_QUEST_SCALE = 1.3;
+	static final double HUGE_QUEST_SCALE = 1.6;
+	static final double QUEST_CAPE_SCALE = 2.2;
+	/** Quest points at or above which a quest counts as big, and as huge. */
+	static final int BIG_QUEST_POINTS = 4;
+	static final int HUGE_QUEST_POINTS = 5;
+
 	/** The game's message when you finish a quest or miniquest; group 1 is the name, with colour tags still on. */
 	private static final Pattern COMPLETE_PATTERN = Pattern.compile("completed a (?:mini)?quest: (.+?)\\.?$");
 
@@ -120,6 +130,34 @@ final class Milestones
 			default:
 				return points > 0 && points % ROUND_STEP == 0 ? "You've reached " + points + " quest points!" : null;
 		}
+	}
+
+	/**
+	 * WHAT: How big the ceremony should be for a quest, from the quest points it gave.
+	 * FUNCTION: reachedAll means you just got every quest point, so it's QUEST_CAPE_SCALE, the biggest. Otherwise one
+	 * point is SMALL_QUEST_SCALE, BIG_QUEST_POINTS is BIG_QUEST_SCALE, HUGE_QUEST_POINTS or more is HUGE_QUEST_SCALE,
+	 * and anything in between is NORMAL_QUEST_SCALE.
+	 * WHY: Cook's Assistant and Dragon Slayer shouldn't feel the same.
+	 * PRE: gained is the quest points the quest gave.
+	 * POST: Nothing changes.
+	 * RETURN: the size multiplier, 1.0 being normal
+	 * THROWS: Nothing.
+	 */
+	static double ceremonyScale(int gained, boolean reachedAll)
+	{
+		if (reachedAll)
+		{
+			return QUEST_CAPE_SCALE;
+		}
+		if (gained >= HUGE_QUEST_POINTS)
+		{
+			return HUGE_QUEST_SCALE;
+		}
+		if (gained >= BIG_QUEST_POINTS)
+		{
+			return BIG_QUEST_SCALE;
+		}
+		return gained <= 1 ? SMALL_QUEST_SCALE : NORMAL_QUEST_SCALE;
 	}
 
 	/**

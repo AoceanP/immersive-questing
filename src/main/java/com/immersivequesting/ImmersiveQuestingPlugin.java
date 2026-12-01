@@ -121,7 +121,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	static final int MOTE_COUNT = 24;
 	static final int SPARK_COUNT = 12;
 	/** How long after "Quest complete!" the quest's name rises, in seconds. */
-	static final double NAME_DELAY_SECONDS = 0.6;
+	static final double NAME_DELAY_SECONDS = 0.05;
 	/** Where rewards start: this high above you, spread out in a ring this wide. */
 	static final int REWARD_START_HEIGHT = 260;
 	static final int REWARD_SPREAD = 90;
@@ -143,9 +143,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/** At most this many XP pops per quest, so a quest that gives lots of skills stays readable. */
 	static final int MAX_XP_POPS = 4;
 	/** How far apart XP pops start, in seconds, so they rise one after another. */
-	static final double XP_STAGGER_SECONDS = 0.3;
+	static final double XP_STAGGER_SECONDS = 0.05;
 	/** How long after the ceremony starts the first XP pop rises, after "Quest complete!" and the name. */
-	static final double XP_DELAY_SECONDS = 1.2;
+	static final double XP_DELAY_SECONDS = 0.1;
 	/** The XP the Preview ceremony button shows. */
 	static final int PREVIEW_XP = 300;
 
@@ -170,6 +170,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Inject
 	private ClientToolbar clientToolbar;
 
+	@Inject
+	private ConfigManager configManager;
+
 	private NavigationButton navButton;
 
 	private Props props;
@@ -186,6 +189,14 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private boolean namePopped = true;
 	// Your quest points last time, or -1 before the first reading.
 	private int lastPoints = -1;
+	// The quest points the last quest gave, when, whether that was every quest point, and whether the ceremony
+	// has already been sized for it.
+	private int lastGain;
+	private int gainTick = -100;
+	private boolean gainReachedAll;
+	private boolean ceremonySized;
+	/** Percent to a multiplier: the Effect size slider is in percent. */
+	static final double PERCENT = 100.0;
 	// Each skill's XP last time, and XP gained in the last few ticks, waiting to see if it's a quest reward.
 	private final Map<Skill, Integer> lastXp = new EnumMap<>(Skill.class);
 	private final List<XpGain> recentXp = new ArrayList<>();
@@ -294,7 +305,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 			.tooltip("Immersive Questing")
 			.icon(icon)
 			.priority(PANEL_PRIORITY)
-			.panel(new QuestingPanel(this))
+			.panel(new QuestingPanel(this, config, configManager))
 			.build();
 		if (config.showPanel())
 		{
@@ -625,11 +636,12 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
-	 * WHAT: Posts a chat message for every quest point milestone you just passed.
+	 * WHAT: Notes how many quest points a quest gave, and posts a chat message for every milestone you passed.
 	 * FUNCTION: points is your quest points now. If there's no starting point yet, the points went down, or they jumped
 	 * by more than MAX_POINT_JUMP (the game loading them at login), it just becomes the new starting point.
-	 * Otherwise Milestones.crossed(lastPoints, points, total) gives the lines, and each is posted with say(). total
-	 * comes from VarPlayerID.QP_TOTAL and is only trusted when it's at least MIN_TOTAL_POINTS.
+	 * Otherwise lastGain and gainTick remember the gain, so the ceremony can be sized by it; if the ceremony already
+	 * started, encore() tops it up. Then Milestones.crossed(lastPoints, points, total) gives the lines, and each is
+	 * posted with say(). total comes from VarPlayerID.QP_TOTAL and is only trusted when it's at least MIN_TOTAL_POINTS.
 	 * WHY: Milestones like 32 quest points open new content, and they're worth knowing about the moment you reach them.
 	 * PRE: Client thread.
 	 * POST: lastPoints is updated; messages may be posted.
@@ -641,12 +653,24 @@ public class ImmersiveQuestingPlugin extends Plugin
 		int points = client.getVarpValue(VarPlayerID.QP);
 		int before = lastPoints;
 		lastPoints = points;
-		if (before < 0 || points <= before || points - before > MAX_POINT_JUMP || !config.milestoneMessages())
+		if (before < 0 || points <= before || points - before > MAX_POINT_JUMP)
 		{
 			return;
 		}
 		int total = client.getVarpValue(VarPlayerID.QP_TOTAL);
-		for (String line : Milestones.crossed(before, points, total >= MIN_TOTAL_POINTS ? total : 0))
+		int trusted = total >= MIN_TOTAL_POINTS ? total : 0;
+		lastGain = points - before;
+		gainTick = client.getTickCount();
+		gainReachedAll = trusted > 0 && before < trusted && points >= trusted;
+		if (gainTick - ceremonyTick <= NAME_WAIT_TICKS && !ceremonySized)
+		{
+			encore();
+		}
+		if (!config.milestoneMessages())
+		{
+			return;
+		}
+		for (String line : Milestones.crossed(before, points, trusted))
 		{
 			say(line);
 		}
@@ -670,8 +694,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 
 	/**
 	 * WHAT: The quest complete ceremony.
-	 * FUNCTION: It notes ceremonyTick and resets rewardsFlown. If the ceremony is on, a big gold GLOW and RIPPLE appear
-	 * around you with bursts of GLINT, MOTE and SPARK, scaled by the Effect amount, and "Quest complete!" pops up. If
+	 * FUNCTION: It notes ceremonyTick and resets rewardsFlown. size is the Effect size slider times questScale(), which
+	 * is bigger for quests that gave more quest points (if that's known yet). If the ceremony is on, a gold GLOW and
+	 * RIPPLE sized by it appear around you with bursts of GLINT, MOTE and SPARK, and "Quest complete!" pops up. If
 	 * the game already said which quest it was (within NAME_WAIT_TICKS), popName() shows it too. Then flyRewards()
 	 * sends down any items that arrived just before.
 	 * WHY: It turns the end of a quest into a proper moment.
@@ -686,6 +711,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 		rewardsFlown = 0;
 		xpPopped = 0;
 		namePopped = false;
+		boolean gainKnown = Math.abs(gainTick - ceremonyTick) <= NAME_WAIT_TICKS;
+		ceremonySized = gainKnown;
 		Player player = client.getLocalPlayer();
 		if (player == null || player.getLocalLocation() == null || props == null)
 		{
@@ -697,13 +724,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 		LocalPoint at = player.getLocalLocation();
 		if (config.ceremony())
 		{
-			double amount = config.amount().getScale();
-			Particles p = overlay.getParticles();
-			p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, GOLD_COLOUR, GLOW_SIZE, GLOW_SECONDS);
-			p.single(Particles.Kind.RIPPLE, at.getX(), at.getY(), 0, GOLD_COLOUR, RING_SIZE, RING_SECONDS);
-			p.burst(Particles.Kind.GLINT, at.getX(), at.getY(), GLOW_HEIGHT, GLINT_COUNT, amount);
-			p.burst(Particles.Kind.MOTE, at.getX(), at.getY(), 0, MOTE_COUNT, amount);
-			p.burst(Particles.Kind.SPARK, at.getX(), at.getY(), GLOW_HEIGHT, SPARK_COUNT, amount);
+			double size = effectSize() * (gainKnown ? questScale() : 1.0);
+			burstAt(at, size);
 			overlay.addPop(new QuestOverlay.Pop(-1, "Quest complete!", at.getX(), at.getY(), wv.getPlane(), seconds()));
 		}
 		if (questName != null && ceremonyTick - nameTick <= NAME_WAIT_TICKS)
@@ -712,6 +734,79 @@ public class ImmersiveQuestingPlugin extends Plugin
 		}
 		flyRewards();
 		popXp();
+	}
+
+	/**
+	 * WHAT: The ceremony's light and particles, at any size.
+	 * FUNCTION: p.rings follows the Ground rings setting, so the RIPPLE is skipped when it's off. A gold GLOW and RIPPLE
+	 * whose size is GLOW_SIZE and RING_SIZE times size, and bursts of GLINT, MOTE and
+	 * SPARK whose counts are multiplied by size, all around you.
+	 * WHY: Shared by the ceremony and its encore, so both look the same.
+	 * PRE: Client thread. at is where you stand; size is a multiplier, 1.0 being normal.
+	 * POST: Particles are added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void burstAt(LocalPoint at, double size)
+	{
+		Particles p = overlay.getParticles();
+		p.rings = config.groundRings();
+		p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, GOLD_COLOUR, (float) (GLOW_SIZE * size), GLOW_SECONDS);
+		p.single(Particles.Kind.RIPPLE, at.getX(), at.getY(), 0, GOLD_COLOUR, (float) (RING_SIZE * size), RING_SECONDS);
+		p.burst(Particles.Kind.GLINT, at.getX(), at.getY(), GLOW_HEIGHT, GLINT_COUNT, size);
+		p.burst(Particles.Kind.MOTE, at.getX(), at.getY(), 0, MOTE_COUNT, size);
+		p.burst(Particles.Kind.SPARK, at.getX(), at.getY(), GLOW_HEIGHT, SPARK_COUNT, size);
+	}
+
+	/**
+	 * WHAT: Tops up a ceremony that started before the game said how many quest points the quest gave.
+	 * FUNCTION: ceremonySized stops it running twice. If questScale() is more than 1, a second burstAt() plays with the
+	 * extra part only (questScale() - 1), so a big quest swells into a bigger ceremony a moment after it starts.
+	 * WHY: The quest points can arrive a tick after the scroll, and a big quest should still feel big.
+	 * PRE: Client thread.
+	 * POST: Extra particles may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void encore()
+	{
+		ceremonySized = true;
+		double extra = questScale() - 1.0;
+		Player player = client.getLocalPlayer();
+		if (!config.ceremony() || extra <= 0 || player == null || player.getLocalLocation() == null)
+		{
+			return;
+		}
+		burstAt(player.getLocalLocation(), effectSize() * extra);
+	}
+
+	/**
+	 * WHAT: How much bigger this quest's ceremony is, from the quest points it gave.
+	 * FUNCTION: With "Scale with the quest" off it's always 1.0. Otherwise Milestones.ceremonyScale(lastGain,
+	 * gainReachedAll) decides, from small (one point) up to the Quest cape.
+	 * WHY: Kept in one place for the ceremony and the encore.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the multiplier, 1.0 being normal
+	 * THROWS: Nothing.
+	 */
+	private double questScale()
+	{
+		return config.scaleWithQuest() ? Milestones.ceremonyScale(lastGain, gainReachedAll) : 1.0;
+	}
+
+	/**
+	 * WHAT: The Effect size slider as a multiplier.
+	 * FUNCTION: config.effectSize() / PERCENT turns 150% into 1.5.
+	 * WHY: Every glow and burst is multiplied by it.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the multiplier
+	 * THROWS: Nothing.
+	 */
+	private double effectSize()
+	{
+		return config.effectSize() / PERCENT;
 	}
 
 	/**
@@ -816,7 +911,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * WHAT: One reward floats down out of the light and into your hands.
 	 * FUNCTION: angle spreads each reward around a ring REWARD_SPREAD wide, REWARD_START_HEIGHT above you. The launch is
 	 * delayed by index * REWARD_STAGGER_SECONDS so they come down one after another. It spins, grows in, and shrinks
-	 * away as it reaches HAND_HEIGHT. A few glints sparkle where it appears, and a "+5 Coins" style pop shows.
+	 * away as it reaches HAND_HEIGHT. A few glints sparkle where it appears, and a "+5 Coins" style pop rises at the same moment.
 	 * WHY: The reward is the payoff, so you see it arrive.
 	 * PRE: Client thread. index is which reward this is, starting at 0.
 	 * POST: A prop, particles and a pop are added.
@@ -845,10 +940,10 @@ public class ImmersiveQuestingPlugin extends Plugin
 			Props.resize(p, itemId, Units.NORMAL_SCALE, REWARD_GROW_SECONDS, REWARD_SHRINK_SECONDS);
 		}
 		overlay.getParticles().burst(Particles.Kind.GLINT, fromX, fromY, REWARD_GLINT_HEIGHT, REWARD_GLINTS,
-			config.amount().getScale());
+			effectSize());
 		String name = client.getItemDefinition(itemId).getName();
 		overlay.addPop(new QuestOverlay.Pop(itemId, "+" + Math.max(1, quantity) + " " + name, at.getX(), at.getY(),
-			wv.getPlane(), now + REWARD_SECONDS));
+			wv.getPlane(), now));
 	}
 
 	/**

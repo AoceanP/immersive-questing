@@ -72,10 +72,32 @@ public class QuestingTest
 	}
 
 	@Test
+	public void biggerQuestsGetABiggerCeremony()
+	{
+		assertTrue(Milestones.ceremonyScale(1, false) < Milestones.ceremonyScale(2, false));
+		assertTrue(Milestones.ceremonyScale(2, false) < Milestones.ceremonyScale(4, false));
+		assertTrue(Milestones.ceremonyScale(4, false) < Milestones.ceremonyScale(5, false));
+		assertEquals(Milestones.ceremonyScale(5, false), Milestones.ceremonyScale(8, false), 0);
+		assertTrue("the Quest cape is the biggest", Milestones.ceremonyScale(1, true) > Milestones.ceremonyScale(8, false));
+	}
+
+	@Test
 	public void xpPopsReadNaturally()
 	{
 		assertEquals("+1,350 Cooking XP", ImmersiveQuestingPlugin.xpText(net.runelite.api.Skill.COOKING, 1350));
 		assertEquals("+75 Magic XP", ImmersiveQuestingPlugin.xpText(net.runelite.api.Skill.MAGIC, 75));
+	}
+
+	@Test
+	public void groundRingsCanBeHidden()
+	{
+		assertTrue("on by default", new ImmersiveQuestingConfig() { }.groundRings());
+		Particles p = new Particles(1);
+		p.rings = false;
+		p.single(Particles.Kind.RIPPLE, 0, 0, 0, 0xFFFFFF, 100, 1);
+		assertTrue("the ring is skipped", p.getLive().isEmpty());
+		p.single(Particles.Kind.GLOW, 0, 0, 0, 0xFFFFFF, 100, 1);
+		assertEquals("everything else still plays", 1, p.getLive().size());
 	}
 
 	@Test
