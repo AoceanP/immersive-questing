@@ -161,6 +161,20 @@ final class Milestones
 	}
 
 	/**
+	 * WHAT: Whether the game's "complete" message was for a miniquest.
+	 * FUNCTION: It checks the message for "completed a miniquest".
+	 * WHY: Miniquests give no quest points, so they get the small ceremony.
+	 * PRE: message may be null.
+	 * POST: Nothing changes.
+	 * RETURN: true for a miniquest
+	 * THROWS: Nothing.
+	 */
+	static boolean isMiniquest(String message)
+	{
+		return message != null && message.contains("completed a miniquest");
+	}
+
+	/**
 	 * WHAT: The quest's name from the game's "quest complete" message.
 	 * FUNCTION: COMPLETE_PATTERN looks for "completed a quest: " (or "miniquest: ") and grabs what comes after,
 	 * dropping a full stop at the end. Text.removeTags() then strips the game's colour tags, so

@@ -120,6 +120,41 @@ public class QuestingTest
 	}
 
 	@Test
+	public void everyStyleDrawsSomething()
+	{
+		for (ImmersiveQuestingConfig.EffectStyle style : ImmersiveQuestingConfig.EffectStyle.values())
+		{
+			Particles p = new Particles(3);
+			Ceremonies.play(style, p, 0, 0, 0xFFD84A, 1.0, Particles.Kind.MOTE, Particles.Kind.SPARK);
+			assertTrue(style + " draws straight away", !p.getLive().isEmpty());
+		}
+		assertEquals(ImmersiveQuestingConfig.EffectStyle.CLASSIC, new ImmersiveQuestingConfig() { }.effectStyle());
+	}
+
+	@Test
+	public void fireworksKeepGoingOff()
+	{
+		Particles p = new Particles(3);
+		Ceremonies.fireworks(p, 0, 0, 0xFFD84A, 1.0, Particles.Kind.GLINT);
+		int first = p.getLive().size();
+		for (int i = 0; i < 60; i++)
+		{
+			p.update(1 / 60.0);
+		}
+		assertTrue("later shells add more particles", p.getLive().size() > first);
+		p.clear();
+		assertTrue("clear also drops waiting shells", p.getLive().isEmpty());
+	}
+
+	@Test
+	public void miniquestsAreRecognised()
+	{
+		assertTrue(Milestones.isMiniquest("Congratulations, you've completed a miniquest: Bear Your Soul."));
+		assertTrue(!Milestones.isMiniquest("Congratulations, you've completed a quest: Cook's Assistant"));
+		assertTrue(!Milestones.isMiniquest(null));
+	}
+
+	@Test
 	public void bugReportsCarryTheVersion()
 	{
 		String link = QuestingPanel.bugLink();

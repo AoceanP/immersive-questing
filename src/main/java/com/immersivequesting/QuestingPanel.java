@@ -64,6 +64,8 @@ class QuestingPanel extends PluginPanel
 	private static final String ISSUES_LINK = "https://github.com/AoceanP/immersive-questing/issues/new";
 	/** The darker colour behind buttons. */
 	private static final Color BUTTON_COLOUR = new Color(22, 22, 22);
+	/** The chosen style's button. */
+	private static final Color CHOSEN_COLOUR = new Color(88, 62, 28);
 	/** A button under the mouse. */
 	private static final Color HOVER_COLOUR = new Color(44, 44, 44);
 	/** The colour of the line under the title. */
@@ -82,7 +84,7 @@ class QuestingPanel extends PluginPanel
 
 	/**
 	 * WHAT: Builds the panel.
-	 * FUNCTION: A DynamicGridLayout stacks the rows: the title in bold() with a small line under it, the Effect size slider, the Preview
+	 * FUNCTION: A DynamicGridLayout stacks the rows: the title in bold() with a small line under it, the Effect size slider, the Style buttons, the Preview
 	 * ceremony button wired to plugin::previewCeremony, then a two-column row with Report bug and Suggest, which
 	 * open their links with LinkBrowser.browse().
 	 * WHY: Built once when the plugin starts.
@@ -108,6 +110,7 @@ class QuestingPanel extends PluginPanel
 		stack.add(titles);
 
 		stack.add(slider(config, configManager));
+		stack.add(styles(config, configManager));
 
 		stack.add(button("Preview ceremony", "Plays the ceremony where you stand: a small quest, Dragon Slayer II, then the Quest cape", plugin::previewCeremony));
 
@@ -157,6 +160,44 @@ class QuestingPanel extends PluginPanel
 			}
 		});
 		row.add(bar, BorderLayout.CENTER);
+		return row;
+	}
+
+	/**
+	 * WHAT: Three buttons for picking the ceremony style: Classic, Fireworks and Starfall.
+	 * FUNCTION: There's one button per EffectStyle, side by side. The chosen one is CHOSEN_COLOUR. Clicking a button
+	 * saves its style with configManager.setConfiguration() (the same setting as in RuneLite's settings) and
+	 * recolours the buttons so the new choice stands out.
+	 * WHY: Quicker than finding the dropdown in the settings, and it shows every choice at once.
+	 * PRE: Swing thread.
+	 * POST: Nothing changes until you click one.
+	 * RETURN: the row of buttons, with "Style" above it
+	 * THROWS: Nothing.
+	 */
+	private static JPanel styles(ImmersiveQuestingConfig config, ConfigManager configManager)
+	{
+		JPanel row = new JPanel(new BorderLayout(0, BUTTON_GAP));
+		row.setOpaque(false);
+		row.add(label("Style", SUBTLE_COLOUR, false), BorderLayout.NORTH);
+		ImmersiveQuestingConfig.EffectStyle[] options = ImmersiveQuestingConfig.EffectStyle.values();
+		JPanel buttons = new JPanel(new GridLayout(1, options.length, BUTTON_GAP, 0));
+		buttons.setOpaque(false);
+		JLabel[] cells = new JLabel[options.length];
+		for (int i = 0; i < options.length; i++)
+		{
+			ImmersiveQuestingConfig.EffectStyle option = options[i];
+			cells[i] = button(option.toString(), "Use the " + option + " style", () ->
+			{
+				configManager.setConfiguration(ImmersiveQuestingConfig.CONFIG_GROUP, "effectStyle", option.name());
+				for (int j = 0; j < cells.length; j++)
+				{
+					cells[j].setBackground(options[j] == option ? CHOSEN_COLOUR : BUTTON_COLOUR);
+				}
+			});
+			cells[i].setBackground(option == config.effectStyle() ? CHOSEN_COLOUR : BUTTON_COLOUR);
+			buttons.add(cells[i]);
+		}
+		row.add(buttons, BorderLayout.CENTER);
 		return row;
 	}
 

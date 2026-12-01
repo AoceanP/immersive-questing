@@ -405,6 +405,7 @@ class QuestOverlay extends Overlay
 				g.fill(new Ellipse2D.Double(x - p.size * 0.5, y - p.size * 0.6, 1.2, 1.2));
 				break;
 			case GLINT:
+			case STAR:
 			{
 				// A four-point twinkle that grows and shrinks.
 				double r = 1 + p.size * Math.sin(life * Math.PI);

@@ -123,17 +123,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	static final int MIN_TOTAL_POINTS = 300;
 	/** Gold, for the ceremony's light and ring. */
 	static final int GOLD_COLOUR = 0xFFD84A;
-	/** How high above you the ceremony's glow sits, how big it is and how long it lasts. */
+	/** How high above you the lamp glow sits. */
 	static final int GLOW_HEIGHT = 120;
-	static final float GLOW_SIZE = 220f;
-	static final double GLOW_SECONDS = 1.6;
-	/** How wide the gold ring spreads, and how long it lasts. */
-	static final float RING_SIZE = 260f;
-	static final double RING_SECONDS = 1.4;
-	/** How many glints, motes and sparks the ceremony makes at Normal. */
-	static final int GLINT_COUNT = 30;
-	static final int MOTE_COUNT = 24;
-	static final int SPARK_COUNT = 12;
 	/** How long after "Quest complete!" the quest's name rises, in seconds. */
 	static final double NAME_DELAY_SECONDS = 0.05;
 	/** Where rewards start: this high above you, spread out in a ring this wide. */
@@ -205,6 +196,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private int lastPoints = -1;
 	// When a lamp or book last left your pack, and which preview the button shows next.
 	private int lampTick = -100;
+	// Whether the last quest the game named was a miniquest.
+	private boolean miniquest;
 	private int previewStep;
 	// The quest points the last quest gave, when, whether that was every quest point, and whether the ceremony
 	// has already been sized for it.
@@ -457,6 +450,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 		}
 		questName = name;
 		nameTick = client.getTickCount();
+		miniquest = Milestones.isMiniquest(event.getMessage());
 		if (nameTick - ceremonyTick <= NAME_WAIT_TICKS && !namePopped)
 		{
 			popName();
@@ -761,7 +755,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 		LocalPoint at = player.getLocalLocation();
 		if (config.ceremony())
 		{
-			double size = effectSize() * (gainKnown ? questScale() : 1.0);
+			// A miniquest gives no quest points, so it gets the small ceremony.
+			boolean mini = miniquest && Math.abs(nameTick - ceremonyTick) <= NAME_WAIT_TICKS;
+			double size = effectSize() * (gainKnown ? questScale() : mini ? Milestones.SMALL_QUEST_SCALE : 1.0);
 			burstAt(at, size);
 			overlay.addPop(new QuestOverlay.Pop(-1, "Quest complete!", at.getX(), at.getY(), wv.getPlane(), seconds()));
 		}
@@ -774,10 +770,10 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
-	 * WHAT: The ceremony's light and particles, at any size.
-	 * FUNCTION: p.rings follows the Ground rings setting, so the RIPPLE is skipped when it's off. A gold GLOW and RIPPLE
-	 * in ceremonyColour(), whose size is GLOW_SIZE and RING_SIZE times size, and bursts of GLINT, MOTE and
-	 * SPARK whose counts are multiplied by size, all around you.
+	 * WHAT: The ceremony's light and particles, in your chosen style, at any size.
+	 * FUNCTION: p.rings follows the Ground rings setting, so the ring is skipped when it's off. Ceremonies.play() then
+	 * draws the style you picked (Classic, Fireworks or Starfall) in ceremonyColour(), with motes and sparks, all
+	 * sized by size.
 	 * WHY: Shared by the ceremony and its encore, so both look the same.
 	 * PRE: Client thread. at is where you stand; size is a multiplier, 1.0 being normal.
 	 * POST: Particles are added.
@@ -788,12 +784,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	{
 		Particles p = overlay.getParticles();
 		p.rings = config.groundRings();
-		int colour = ceremonyColour();
-		p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, colour, (float) (GLOW_SIZE * size), GLOW_SECONDS);
-		p.single(Particles.Kind.RIPPLE, at.getX(), at.getY(), 0, colour, (float) (RING_SIZE * size), RING_SECONDS);
-		p.burst(Particles.Kind.GLINT, at.getX(), at.getY(), GLOW_HEIGHT, GLINT_COUNT, size);
-		p.burst(Particles.Kind.MOTE, at.getX(), at.getY(), 0, MOTE_COUNT, size);
-		p.burst(Particles.Kind.SPARK, at.getX(), at.getY(), GLOW_HEIGHT, SPARK_COUNT, size);
+		Ceremonies.play(config.effectStyle(), p, at.getX(), at.getY(), ceremonyColour(), size, Particles.Kind.MOTE,
+			Particles.Kind.SPARK);
 	}
 
 	/**

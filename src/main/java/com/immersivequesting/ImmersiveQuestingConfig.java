@@ -52,6 +52,51 @@ public interface ImmersiveQuestingConfig extends Config
 	int MIN_EFFECT_SIZE = 25;
 	int MAX_EFFECT_SIZE = 300;
 
+	/**
+	 * WHAT: The ceremony styles you can pick from.
+	 * FUNCTION: Each value has the label you see: Classic, Fireworks or Starfall. Ceremonies.play() draws each one.
+	 * WHY: People like different looks; more styles can be added here later.
+	 * PRE: Not applicable.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	enum EffectStyle
+	{
+		CLASSIC("Classic"), FIREWORKS("Fireworks"), STARFALL("Starfall");
+
+		private final String label;
+
+		/**
+		 * WHAT: Sets up one style.
+		 * FUNCTION: It stores the label shown in the settings and the panel.
+		 * WHY: Each constant passes its own label.
+		 * PRE: label is not null.
+		 * POST: The style is ready to use.
+		 * RETURN: Nothing (a constructor).
+		 * THROWS: Nothing.
+		 */
+		EffectStyle(String label)
+		{
+			this.label = label;
+		}
+
+		/**
+		 * WHAT: The text shown for this style.
+		 * FUNCTION: return label; so the dropdown shows "Fireworks" instead of FIREWORKS.
+		 * WHY: It reads nicer in the settings.
+		 * PRE: None.
+		 * POST: Nothing changes.
+		 * RETURN: the label
+		 * THROWS: Nothing.
+		 */
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
 	/** Settings section: The quest complete ceremony and how big it is */
 	@ConfigSection(name = "Ceremony", description = "The quest complete ceremony and how big it is", position = 0)
 	String ceremonySection = "ceremony";
@@ -218,5 +263,21 @@ public interface ImmersiveQuestingConfig extends Config
 	default boolean showPanel()
 	{
 		return true;
+	}
+
+	/**
+	 * WHAT: Which ceremony style plays: Classic, Fireworks or Starfall.
+	 * FUNCTION: RuneLite calls this to read what you picked. return EffectStyle.CLASSIC; is the default. It's also three
+	 * buttons in the sidebar panel.
+	 * WHY: People like different looks; the colour, size and ring settings work with every style.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: your choice
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "effectStyle", name = "Style", description = "How the ceremony looks: Classic, Fireworks or Starfall. Also buttons in the sidebar panel.", section = ceremonySection, position = 1)
+	default EffectStyle effectStyle()
+	{
+		return EffectStyle.CLASSIC;
 	}
 }

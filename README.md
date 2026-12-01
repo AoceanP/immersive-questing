@@ -4,7 +4,7 @@ Finishing a quest is one of the best moments in the game. Immersive Questing mak
 
 ## What you'll see
 
-- **The ceremony:** when the "Quest complete!" scroll opens, golden light swells around you, a ring spreads across the ground, sparkles and soft motes rise, and "Quest complete!" pops up over you, followed by the quest's name. Bigger quests get a bigger ceremony: a one-point quest gets a gentle glow, a five-point quest like Dragon Slayer II a much bigger burst, and earning every quest point (the Quest cape) the biggest of all.
+- **The ceremony:** when the "Quest complete!" scroll opens, golden light swells around you, a ring spreads across the ground, sparkles and soft motes rise, and "Quest complete!" pops up over you, followed by the quest's name. Bigger quests get a bigger ceremony: a one-point quest gets a gentle glow, a five-point quest like Dragon Slayer II a much bigger burst, and earning every quest point (the Quest cape) the biggest of all. Miniquests, which give no quest points, get the gentle version.
 - **Rewards fly to you:** reward items float down out of the light, one after another, spinning into your hands with a "+1" pop for each.
 - **XP pops:** quest XP rises over you, such as "+1,350 Cooking XP".
 - **Milestone messages:** a short chat message when you reach a quest point milestone:
@@ -34,8 +34,19 @@ Finishing a quest is one of the best moments in the game. Immersive Questing mak
 - The game's own XP drops still show as normal.
 - Many quests give XP later through lamps or books; those get their own glow (see above).
 
+## Styles
+
+Pick how the ceremony looks, with the Style buttons in the panel or in the settings:
+
+- **Classic:** one big moment: a glow around you, a ring across the ground and a burst of sparkles.
+- **Fireworks:** shells burst in the air around you one after another, each with a flash in your colour.
+- **Starfall:** a soft light above you, stars drifting slowly down, and motes rising from your feet.
+
+Every style works with your colour, the Effect size slider and the Ground rings switch.
+
 ## Sidebar panel
 
+- **Style buttons:** Classic, Fireworks or Starfall.
 - **Effect size slider:** make every effect smaller or bigger, from 25% to 300%.
 - **Preview ceremony:** plays the whole ceremony where you stand, a different size each click: a one-point quest, Dragon Slayer II, then the Quest cape.
 - **Report bug** and **Suggest:** open a new GitHub issue. Bug reports come with the plugin version and a couple of questions filled in.
@@ -44,7 +55,7 @@ Finishing a quest is one of the best moments in the game. Immersive Questing mak
 
 Settings are grouped into four sections:
 
-- **Ceremony:** Quest complete ceremony (on), Scale with the quest (on), Effect size (25% to 300%, 100% by default, also a slider in the panel)
+- **Ceremony:** Quest complete ceremony (on), Style (Classic, Fireworks or Starfall), Scale with the quest (on), Effect size (25% to 300%, 100% by default, also a slider in the panel)
 - **Look:** Ceremony colour (gold by default, pick any colour), Ground rings (on)
 - **Rewards:** Rewards fly to you (on), XP pops (on), Lamps and books glow (on)
 - **Messages and panel:** Milestone messages (on), Sidebar panel (on)

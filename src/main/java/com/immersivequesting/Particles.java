@@ -65,7 +65,7 @@ final class Particles
 	 */
 	enum Kind
 	{
-		CHIP, SPARK, DUST, DROPLET, EMBER, SHAVING, BUBBLE, GLINT, LEAF, MOTE, MAGIC, SOIL, STONE, FALLING_LEAF, RIPPLE, GLOW, STEAM, SMOKE
+		CHIP, SPARK, DUST, DROPLET, EMBER, SHAVING, BUBBLE, GLINT, LEAF, MOTE, MAGIC, SOIL, STONE, FALLING_LEAF, RIPPLE, GLOW, STEAM, SMOKE, STAR
 	}
 
 	/**
@@ -138,6 +138,9 @@ final class Particles
 	}
 
 	private final List<Particle> live = new ArrayList<>();
+	// Effects waiting to play a moment from now: how many seconds are left, and what to play.
+	private final List<double[]> waitTimes = new ArrayList<>();
+	private final List<Runnable> waitJobs = new ArrayList<>();
 	private final Random random;
 
 	/**
@@ -181,6 +184,7 @@ final class Particles
 	void update(double dt)
 	{
 		double step = Math.min(dt, MAX_STEP);
+		runWaiting(step);
 		Iterator<Particle> it = live.iterator();
 		while (it.hasNext())
 		{
@@ -217,6 +221,50 @@ final class Particles
 	void clear()
 	{
 		live.clear();
+		waitTimes.clear();
+		waitJobs.clear();
+	}
+
+	/**
+	 * WHAT: Plays something a moment from now, like the next firework going off.
+	 * FUNCTION: The delay and the job go into waitTimes and waitJobs. update() counts the delay down and runs the job
+	 * when it reaches 0.
+	 * WHY: Styles like Fireworks and Starfall play in steps, one burst after another, not all at once.
+	 * PRE: Client thread. seconds is 0 or more.
+	 * POST: The job is waiting.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	void after(double seconds, Runnable job)
+	{
+		waitTimes.add(new double[]{seconds});
+		waitJobs.add(job);
+	}
+
+	/**
+	 * WHAT: Counts down the waiting effects and plays the ones whose time has come.
+	 * FUNCTION: Each waiting delay goes down by step. Any that reach 0 are taken off the lists first, then run, so a
+	 * job that queues another one can't upset the loop.
+	 * WHY: Called by update() every frame.
+	 * PRE: Client thread. step is the seconds since the last frame.
+	 * POST: Due jobs have run and are gone.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void runWaiting(double step)
+	{
+		List<Runnable> due = new ArrayList<>();
+		for (int i = waitTimes.size() - 1; i >= 0; i--)
+		{
+			waitTimes.get(i)[0] -= step;
+			if (waitTimes.get(i)[0] <= 0)
+			{
+				due.add(0, waitJobs.get(i));
+				waitTimes.remove(i);
+				waitJobs.remove(i);
+			}
+		}
+		due.forEach(Runnable::run);
 	}
 
 	/**
@@ -370,6 +418,14 @@ final class Particles
 					up = 5 + random.nextDouble() * 20;
 					gravity = 90;
 					life = 2.2 + random.nextDouble() * 0.6;
+					size = 3f;
+					break;
+				case STAR:
+					// Twinkles like a glint, but drifts slowly down instead of popping up: for Starfall.
+					speed = 6 + random.nextDouble() * 18;
+					up = -10 - random.nextDouble() * 20;
+					gravity = 90;
+					life = 1.3 + random.nextDouble() * 0.5;
 					size = 3f;
 					break;
 				case SOIL:
