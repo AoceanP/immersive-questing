@@ -13,11 +13,30 @@ Finishing a quest is one of the best moments in the game. Immersive Questing mak
   - every 50 quest points
   - every quest point there is, with a nudge to claim your Quest cape
 
+## How rewards work
+
+**Items.** Anything that lands in your inventory within 3 game ticks of the "Quest complete!" scroll (about 1.8 seconds either side) counts as a reward:
+
+- It appears about head height above you, spread around a small ring so rewards don't stack on each other.
+- A few gold glints sparkle where it appears.
+- It floats down to your hands in a gentle arc over 0.8 seconds, spinning, growing in at the start and shrinking into your pack at the end.
+- Rewards come down one after another, 0.15 seconds apart.
+- As each one lands, a pop with its icon rises, such as "+500 Coins".
+- At most 6 fly per quest, so a big reward never fills the screen. Anything past that simply appears as normal.
+
+**XP.** XP rewards keep the game's own XP drops; the plugin doesn't add anything for them yet. Many quests give their XP later through lamps or books, which happens outside the ceremony.
+
+## Sidebar panel
+
+- **Preview ceremony:** plays the whole ceremony where you stand, with a sample quest name and reward, so you can see it without finishing a quest.
+- **Report bug** and **Suggest:** open a new GitHub issue. Bug reports come with the plugin version and a couple of questions filled in.
+
 ## Settings
 
 - **Quest complete ceremony** (on)
 - **Rewards fly to you** (on)
 - **Milestone messages** (on)
+- **Sidebar panel** (on)
 - **Effect amount:** Subtle, Normal or Lots
 
 ## Fair play
@@ -26,4 +45,4 @@ Immersive Questing only reacts to things the game already showed you: the quest 
 
 ## Feedback
 
-Open an issue on GitHub.
+Use the **Report bug** or **Suggest** buttons in the panel, or open an issue on GitHub.

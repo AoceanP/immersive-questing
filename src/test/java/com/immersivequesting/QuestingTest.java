@@ -72,6 +72,15 @@ public class QuestingTest
 	}
 
 	@Test
+	public void bugReportsCarryTheVersion()
+	{
+		String link = QuestingPanel.bugLink();
+		assertTrue(link, link.startsWith("https://github.com/AoceanP/immersive-questing/issues/new?labels=bug&body="));
+		assertTrue(link, link.contains("Plugin%20version%3A%20" + ImmersiveQuestingPlugin.PLUGIN_VERSION));
+		assertEquals("a%20b%0A", QuestingPanel.encode("a b\n"));
+	}
+
+	@Test
 	public void theQuestNameComesFromTheGamesMessage()
 	{
 		assertEquals("Cook's Assistant",

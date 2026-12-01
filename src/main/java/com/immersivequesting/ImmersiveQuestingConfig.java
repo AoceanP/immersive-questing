@@ -152,6 +152,21 @@ public interface ImmersiveQuestingConfig extends Config
 	}
 
 	/**
+	 * WHAT: Shows the Immersive Questing panel in RuneLite's sidebar.
+	 * FUNCTION: RuneLite calls this to read what you picked. return true; is the default.
+	 * WHY: The panel has the Preview, Report bug and Suggest buttons, but some people like a tidy sidebar.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: your choice
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "showPanel", name = "Sidebar panel", description = "Show the Immersive Questing panel, with Preview, Report bug and Suggest buttons", position = 4)
+	default boolean showPanel()
+	{
+		return true;
+	}
+
+	/**
 	 * WHAT: How many particles the ceremony makes: Subtle, Normal or Lots.
 	 * FUNCTION: RuneLite calls this to read what you picked. return Amount.NORMAL; is the default.
 	 * WHY: Lets people dial the effect up or down.

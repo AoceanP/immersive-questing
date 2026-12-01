@@ -25,6 +25,7 @@
 package com.immersivequesting;
 
 import com.google.inject.Provides;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -48,6 +49,7 @@ import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatColorType;
@@ -55,10 +57,14 @@ import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
 import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.util.ImageUtil;
 
 /**
  * WHAT: Immersive Questing: a golden ceremony when you finish a quest, and chat messages at quest point milestones.
@@ -81,6 +87,13 @@ import net.runelite.client.ui.overlay.OverlayManager;
 )
 public class ImmersiveQuestingPlugin extends Plugin
 {
+	/** This release, for bug reports. A test keeps it equal to runelite-plugin.properties. */
+	static final String PLUGIN_VERSION = "1.0.0";
+	/** Where the sidebar button sits among the others; higher goes lower down. */
+	static final int PANEL_PRIORITY = 9;
+	/** The quest and reward the Preview ceremony button shows. */
+	static final String PREVIEW_QUEST = "Cook's Assistant";
+	static final int PREVIEW_REWARD_COINS = 500;
 	/** How many ticks apart the chat line and the scroll can arrive and still belong to the same quest. */
 	static final int NAME_WAIT_TICKS = 3;
 	/** Items that arrive this many ticks either side of the scroll count as quest rewards. */
@@ -142,6 +155,11 @@ public class ImmersiveQuestingPlugin extends Plugin
 
 	@Inject
 	private ChatMessageManager chatMessageManager;
+
+	@Inject
+	private ClientToolbar clientToolbar;
+
+	private NavigationButton navButton;
 
 	private Props props;
 	// Your inventory last time, so new items can be spotted.
@@ -209,7 +227,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 
 	/**
 	 * WHAT: Starts the plugin.
-	 * FUNCTION: It makes the prop manager, clears and adds the overlay, and resetState() starts from a clean slate.
+	 * FUNCTION: It makes the prop manager, clears and adds the overlay, and builds the sidebar panel with its
+	 * NavigationButton, which shows if config.showPanel() is on. resetState() starts from a clean slate.
 	 * WHY: RuneLite calls this when the plugin is turned on.
 	 * PRE: Called by RuneLite.
 	 * POST: The plugin is listening to game events.
@@ -222,12 +241,23 @@ public class ImmersiveQuestingPlugin extends Plugin
 		props = new Props(client);
 		overlay.clear();
 		overlayManager.add(overlay);
+		BufferedImage icon = ImageUtil.loadImageResource(getClass(), "panel_icon.png");
+		navButton = NavigationButton.builder()
+			.tooltip("Immersive Questing")
+			.icon(icon)
+			.priority(PANEL_PRIORITY)
+			.panel(new QuestingPanel(this))
+			.build();
+		if (config.showPanel())
+		{
+			clientToolbar.addNavigation(navButton);
+		}
 		resetState();
 	}
 
 	/**
 	 * WHAT: Stops the plugin and removes everything it made.
-	 * FUNCTION: It removes the overlay, then clientThread.invokeLater(...) removes every prop and clears the overlay
+	 * FUNCTION: It removes the overlay and the sidebar button, then clientThread.invokeLater(...) removes every prop and clears the overlay
 	 * and the waiting rewards on the client thread, the only thread allowed to touch them.
 	 * WHY: Turning the plugin off must leave nothing behind.
 	 * PRE: Called by RuneLite.
@@ -239,6 +269,10 @@ public class ImmersiveQuestingPlugin extends Plugin
 	protected void shutDown()
 	{
 		overlayManager.remove(overlay);
+		if (navButton != null)
+		{
+			clientToolbar.removeNavigation(navButton);
+		}
 		Props toClear = props;
 		clientThread.invokeLater(() ->
 		{
@@ -407,6 +441,63 @@ public class ImmersiveQuestingPlugin extends Plugin
 		{
 			checkMilestones();
 		}
+	}
+
+	/**
+	 * WHAT: Shows or hides the sidebar button when "Sidebar panel" changes.
+	 * FUNCTION: It ignores other plugins' settings (CONFIG_GROUP). For showPanel, clientToolbar.addNavigation() or
+	 * removeNavigation() puts the button in or takes it out.
+	 * WHY: The setting should work straight away, without restarting the plugin.
+	 * PRE: Any thread.
+	 * POST: The sidebar matches the setting.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		if (!ImmersiveQuestingConfig.CONFIG_GROUP.equals(event.getGroup()) || !"showPanel".equals(event.getKey())
+			|| navButton == null)
+		{
+			return;
+		}
+		if (config.showPanel())
+		{
+			clientToolbar.addNavigation(navButton);
+		}
+		else
+		{
+			clientToolbar.removeNavigation(navButton);
+		}
+	}
+
+	/**
+	 * WHAT: Plays the ceremony where you stand, for the panel's Preview button.
+	 * FUNCTION: clientThread.invokeLater() hops to the client thread, since the panel runs on Swing's. If you're logged
+	 * in, it sets questName to PREVIEW_QUEST so the name pops up, runs ceremony(), and sends down a sample reward of
+	 * PREVIEW_REWARD_COINS coins with flyReward().
+	 * WHY: So you can see the whole ceremony without having to finish a quest.
+	 * PRE: Any thread.
+	 * POST: The ceremony plays when you're logged in.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	void previewCeremony()
+	{
+		clientThread.invokeLater(() ->
+		{
+			if (client.getGameState() != GameState.LOGGED_IN)
+			{
+				return;
+			}
+			questName = PREVIEW_QUEST;
+			nameTick = client.getTickCount();
+			ceremony();
+			if (config.rewardFlight())
+			{
+				flyReward(ItemID.COINS, PREVIEW_REWARD_COINS, 0);
+			}
+		});
 	}
 
 	/**

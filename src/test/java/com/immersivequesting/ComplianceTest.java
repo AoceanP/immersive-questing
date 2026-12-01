@@ -135,12 +135,27 @@ public class ComplianceTest
 	}
 
 	@Test
+	public void thePanelNeverReadsTheGame() throws IOException
+	{
+		String panel = code(read(SOURCES.resolve("QuestingPanel.java"))).replaceAll("(?m)^import .*$", "");
+		assertTrue("The panel must not touch the client",
+			!Pattern.compile("\\bclient\\.\\w+\\(").matcher(panel).find() && !panel.contains("Client "));
+		String plugin = code(read(SOURCES.resolve("ImmersiveQuestingPlugin.java")));
+		int at = plugin.indexOf("void previewCeremony(");
+		assertTrue("previewCeremony exists", at >= 0);
+		int body = plugin.indexOf('{', at);
+		assertTrue("previewCeremony must hop to the client thread",
+			plugin.indexOf("clientThread.invokeLater", body) == plugin.indexOf("clientThread", body));
+	}
+
+	@Test
 	public void everythingIsCleanedUpOnShutdown() throws IOException
 	{
 		String plugin = code(read(SOURCES.resolve("ImmersiveQuestingPlugin.java")));
 		int start = plugin.indexOf("protected void shutDown()");
 		String body = plugin.substring(start, plugin.indexOf("private void resetState()", start));
 		assertTrue("Overlay removed", body.contains("overlayManager.remove(overlay)"));
+		assertTrue("Sidebar button removed", body.contains("clientToolbar.removeNavigation(navButton)"));
 		assertTrue("Props removed from the world", body.contains(".shutDown()"));
 		String props = code(read(SOURCES.resolve("Props.java")));
 		assertTrue("Removed props are taken out of the world", props.contains("setActive(false)"));
@@ -164,5 +179,7 @@ public class ComplianceTest
 		BufferedImage icon = ImageIO.read(Paths.get("icon.png").toFile());
 		assertNotNull("icon.png", icon);
 		assertTrue("Hub icons are at most 48x72", icon.getWidth() <= 48 && icon.getHeight() <= 72);
+		assertNotNull("Sidebar icon", getClass().getResource("/com/immersivequesting/panel_icon.png"));
+		assertEquals("Bump PLUGIN_VERSION with the release", p.getProperty("version"), ImmersiveQuestingPlugin.PLUGIN_VERSION);
 	}
 }
