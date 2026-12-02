@@ -94,10 +94,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 {
 	/** Logs at debug level only, as the Plugin Hub asks. */
 	private static final Logger LOG = LoggerFactory.getLogger(ImmersiveQuestingPlugin.class);
+
 	/** A tick that means "never", so an old value can't count as recent. */
 	static final int NEVER = -100;
 	/** At most this many reward items get a pop, so "Quest complete!" and the name are never pushed off. */
 	static final int MAX_REWARD_POPS = 3;
+	/** The size of the blank sidebar icon used if the real one can't be loaded. */
+	static final int FALLBACK_ICON_PIXELS = 16;
 	/** This release, for bug reports. A test keeps it equal to runelite-plugin.properties. */
 	static final String PLUGIN_VERSION = "1.0.0";
 	/** Where the sidebar button sits among the others; higher goes lower down. */
@@ -367,13 +370,40 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
+	/**
+	 * WHAT: The sidebar button's picture, or a blank one if it can't be loaded.
+	 * FUNCTION: ImageUtil.loadImageResource(getClass(), "panel_icon.png") reads the picture from the plugin's jar. If that
+	 * throws, or gives null, it logs at debug level and returns a blank FALLBACK_ICON_PIXELS square instead.
+	 * WHY: A missing or broken picture should cost you the icon, not the whole plugin failing to start.
+	 * PRE: Called from startUp().
+	 * POST: Nothing changes.
+	 * RETURN: the icon, never null
+	 * THROWS: Nothing; RuntimeExceptions are caught.
+	 */
+	private BufferedImage panelIcon()
+	{
+		try
+		{
+			BufferedImage icon = ImageUtil.loadImageResource(getClass(), "panel_icon.png");
+			if (icon != null)
+			{
+				return icon;
+			}
+		}
+		catch (RuntimeException e)
+		{
+			LOG.debug("Could not load the sidebar icon", e);
+		}
+		return new BufferedImage(FALLBACK_ICON_PIXELS, FALLBACK_ICON_PIXELS, BufferedImage.TYPE_INT_ARGB);
+	}
+
 	@Override
 	protected void startUp()
 	{
 		props = new Props(client);
 		overlay.clear();
 		overlayManager.add(overlay);
-		BufferedImage icon = ImageUtil.loadImageResource(getClass(), "panel_icon.png");
+		BufferedImage icon = panelIcon();
 		navButton = NavigationButton.builder()
 			.tooltip("Immersive Questing")
 			.icon(icon)

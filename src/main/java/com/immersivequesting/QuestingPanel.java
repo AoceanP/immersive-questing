@@ -64,6 +64,7 @@ class QuestingPanel extends PluginPanel
 {
 	/** Logs at debug level only, as the Plugin Hub asks. */
 	private static final Logger LOG = LoggerFactory.getLogger(QuestingPanel.class);
+
 	/** The page for a new GitHub issue on this plugin. */
 	private static final String ISSUES_LINK = "https://github.com/AoceanP/immersive-questing/issues/new";
 	/** The darker colour behind buttons. */
@@ -131,7 +132,7 @@ class QuestingPanel extends PluginPanel
 
 	/**
 	 * WHAT: The Effect size slider, from 25% to 300%, with its value shown beside its name.
-	 * FUNCTION: A JSlider runs from MIN_EFFECT_SIZE to MAX_EFFECT_SIZE, starting at config.effectSize(). While you drag,
+	 * FUNCTION: It starts at your saved size, kept inside the slider\'s range. A JSlider runs from MIN_EFFECT_SIZE to MAX_EFFECT_SIZE, starting at config.effectSize(). While you drag,
 	 * the label beside "Effect size" follows it. When you let go (getValueIsAdjusting() is false), the value is rounded
 	 * to the nearest SLIDER_STEP and saved with configManager.setConfiguration(), so it's the same setting as in
 	 * RuneLite's settings.
@@ -151,16 +152,25 @@ class QuestingPanel extends PluginPanel
 		top.add(label("Effect size", SUBTLE_COLOUR, false), BorderLayout.WEST);
 		top.add(value, BorderLayout.EAST);
 		row.add(top, BorderLayout.NORTH);
-		JSlider bar = new JSlider(ImmersiveQuestingConfig.MIN_EFFECT_SIZE, ImmersiveQuestingConfig.MAX_EFFECT_SIZE, config.effectSize());
+		// A hand-edited settings file can hold any number, and JSlider throws if it's out of range.
+		int start = Math.max(ImmersiveQuestingConfig.MIN_EFFECT_SIZE, Math.min(ImmersiveQuestingConfig.MAX_EFFECT_SIZE, config.effectSize()));
+		JSlider bar = new JSlider(ImmersiveQuestingConfig.MIN_EFFECT_SIZE, ImmersiveQuestingConfig.MAX_EFFECT_SIZE, start);
 		bar.setOpaque(false);
 		bar.setToolTipText("How big every effect is");
 		bar.addChangeListener(e ->
 		{
-			int v = Math.round(bar.getValue() / (float) SLIDER_STEP) * SLIDER_STEP;
-			value.setText(v + "%");
-			if (!bar.getValueIsAdjusting())
+			try
 			{
-				configManager.setConfiguration(ImmersiveQuestingConfig.CONFIG_GROUP, "effectSize", v);
+				int v = Math.round(bar.getValue() / (float) SLIDER_STEP) * SLIDER_STEP;
+				value.setText(v + "%");
+				if (!bar.getValueIsAdjusting())
+				{
+					configManager.setConfiguration(ImmersiveQuestingConfig.CONFIG_GROUP, "effectSize", v);
+				}
+			}
+			catch (RuntimeException ex)
+			{
+				LOG.debug("Effect size slider failed", ex);
 			}
 		});
 		row.add(bar, BorderLayout.CENTER);

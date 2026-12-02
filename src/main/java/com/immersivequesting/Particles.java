@@ -28,6 +28,8 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * WHAT: All the little specks the plugin draws: chips, sparks, dust, splashes, embers, bubbles, leaves, steam and
@@ -45,6 +47,9 @@ import java.util.Random;
  */
 final class Particles
 {
+	/** Logs at debug level only, as the Plugin Hub asks. */
+	private static final Logger LOG = LoggerFactory.getLogger(Particles.class);
+
 	/** The most particles alive at once, so a busy moment can never pile up thousands of them. */
 	static final int MAX_PARTICLES = 400;
 	/** The longest step update() takes at once, in seconds. */
@@ -264,7 +269,18 @@ final class Particles
 				waitJobs.remove(i);
 			}
 		}
-		due.forEach(Runnable::run);
+		for (Runnable job : due)
+		{
+			try
+			{
+				job.run();
+			}
+			catch (RuntimeException e)
+			{
+				// One delayed burst failing mustn't stop the others.
+				LOG.debug("Skipped a delayed effect after an error", e);
+			}
+		}
 	}
 
 	/**
