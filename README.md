@@ -67,7 +67,9 @@ Immersive Questing only reacts to things the game already showed you: the quest 
 
 ## Support
 
-These plugins are free and always will be. If one has added something to your game and you'd like to say thanks, you can leave a tip on [Ko-fi](https://ko-fi.com/aoceanp). Prefer crypto? Message me on Discord: `quantumcat9875`. Tips are never expected, and they don't unlock anything.
+These plugins are free and always will be. If one has added something to your game and you'd like to say thanks, you can leave a tip on Ko-fi. Prefer crypto? Message me on Discord: `quantumcat9875`. Tips are never expected, and they don't unlock anything.
+
+<a href="https://ko-fi.com/aoceanp"><img src="https://storage.ko-fi.com/cdn/brandasset/v2/support_me_on_kofi_dark.png" alt="Support me on Ko-fi" height="48"></a>
 
 ## Feedback
 
