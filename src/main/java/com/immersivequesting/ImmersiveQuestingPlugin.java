@@ -33,6 +33,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import javax.inject.Inject;
+import javax.swing.SwingUtilities;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
@@ -102,7 +103,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/** The size of the blank sidebar icon used if the real one can't be loaded. */
 	static final int FALLBACK_ICON_PIXELS = 16;
 	/** This release, for bug reports. A test keeps it equal to runelite-plugin.properties. */
-	static final String PLUGIN_VERSION = "1.0.0";
+	static final String PLUGIN_VERSION = "1.0.1";
 	/** Where the sidebar button sits among the others; higher goes lower down. */
 	static final int PANEL_PRIORITY = 9;
 	/** The quests the Preview ceremony button cycles through, how many quest points each gives, and whether it's the
@@ -190,6 +191,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private ConfigManager configManager;
 
 	private NavigationButton navButton;
+	private QuestingPanel panel;
 
 	private Props props;
 	// Your inventory last time, so new items can be spotted.
@@ -404,11 +406,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 		overlay.clear();
 		overlayManager.add(overlay);
 		BufferedImage icon = panelIcon();
+		overlay.getParticles().rings = config.groundRings();
+		panel = new QuestingPanel(this, config, configManager);
 		navButton = NavigationButton.builder()
 			.tooltip("Immersive Questing")
 			.icon(icon)
 			.priority(PANEL_PRIORITY)
-			.panel(new QuestingPanel(this, config, configManager))
+			.panel(panel)
 			.build();
 		if (config.showPanel())
 		{
@@ -681,8 +685,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
-	 * WHAT: Shows or hides the sidebar button when "Sidebar panel" changes.
-	 * FUNCTION: It ignores other plugins' settings (CONFIG_GROUP). For showPanel, clientToolbar.addNavigation() or
+	 * WHAT: Applies Ground rings at once, and shows or hides the sidebar button when "Sidebar panel" changes.
+	 * FUNCTION: It ignores other plugins' settings (CONFIG_GROUP). For groundRings, the particles' rings flag follows it
+	 * and the panel's switch is updated on Swing's thread. For showPanel, clientToolbar.addNavigation() or
 	 * removeNavigation() puts the button in or takes it out.
 	 * WHY: The setting should work straight away, without restarting the plugin.
 	 * PRE: Any thread.
@@ -695,8 +700,23 @@ public class ImmersiveQuestingPlugin extends Plugin
 	{
 		safely("onConfigChanged", () ->
 		{
-			if (!ImmersiveQuestingConfig.CONFIG_GROUP.equals(event.getGroup()) || !"showPanel".equals(event.getKey())
-				|| navButton == null)
+			if (!ImmersiveQuestingConfig.CONFIG_GROUP.equals(event.getGroup()))
+			{
+				return;
+			}
+			if ("groundRings".equals(event.getKey()))
+			{
+				// Applies at once: new rings stop, rings already showing vanish, and the panel's switch agrees.
+				boolean on = config.groundRings();
+				overlay.getParticles().rings = on;
+				QuestingPanel shown = panel;
+				if (shown != null)
+				{
+					SwingUtilities.invokeLater(() -> safely("ring switch", () -> shown.showRings(on)));
+				}
+				return;
+			}
+			if (!"showPanel".equals(event.getKey()) || navButton == null)
 			{
 				return;
 			}

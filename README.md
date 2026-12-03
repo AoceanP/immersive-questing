@@ -48,6 +48,7 @@ Every style works with your colour, the Effect size slider and the Ground rings 
 
 - **Style buttons:** Classic, Fireworks or Starfall.
 - **Effect size slider:** make every effect smaller or bigger, from 25% to 300%.
+- **Ground rings switch:** show or hide the rings that spread across the ground. Turning it off hides rings already showing too.
 - **Preview ceremony:** plays the whole ceremony where you stand, a different size each click: a one-point quest, Dragon Slayer II, then the Quest cape.
 - **Report bug** and **Suggest:** open a new GitHub issue. Bug reports come with the plugin version and a couple of questions filled in.
 
