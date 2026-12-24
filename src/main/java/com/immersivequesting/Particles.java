@@ -24,6 +24,7 @@
  */
 package com.immersivequesting;
 
+import com.immersivequesting.kit.core.Motion;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;

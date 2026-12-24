@@ -54,7 +54,8 @@ public interface ImmersiveQuestingConfig extends Config
 
 	/**
 	 * WHAT: The ceremony styles you can pick from.
-	 * FUNCTION: Each value has the label you see: Classic, Fireworks or Starfall. Ceremonies.play() draws each one.
+	 * FUNCTION: Each value has the label you see: Classic, Fireworks or Starfall. Ceremonies.play() draws each one,
+	 * and HdCeremonies.play() does in the HD look.
 	 * WHY: People like different looks; more styles can be added here later.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -101,8 +102,9 @@ public interface ImmersiveQuestingConfig extends Config
 	@ConfigSection(name = "Ceremony", description = "The quest complete ceremony and how big it is", position = 0)
 	String ceremonySection = "ceremony";
 
-	/** Settings section: The ceremony's colour and the ring on the ground */
-	@ConfigSection(name = "Look", description = "The ceremony's colour and the ring on the ground", position = 1)
+	/** Settings section: The ceremony's colour, the ring on the ground and the HD look */
+	@ConfigSection(name = "Look",
+		description = "The ceremony's colour, the ring on the ground and the HD look", position = 1)
 	String lookSection = "look";
 
 	/** Settings section: Rewards, XP, and lamps and books */
@@ -261,6 +263,28 @@ public interface ImmersiveQuestingConfig extends Config
 	 */
 	@ConfigItem(keyName = "showPanel", name = "Sidebar panel", description = "Show the Immersive Questing panel, with the size slider, Preview, Report bug and Suggest", section = messageSection, position = 9)
 	default boolean showPanel()
+	{
+		return true;
+	}
+
+	/**
+	 * WHAT: Which look the effects have.
+	 * FUNCTION: RuneLite calls this to read what you picked. return true; is the default: a storybook with each
+	 * quest's own story. Off brings back the original look. It's also the button at the top of the panel.
+	 * WHY: Some people like it how it was.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: your choice
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(
+		keyName = "hdLook",
+		name = "HD look",
+		description = "A storybook with each quest's own characters and items. Off brings back the original look",
+		section = lookSection,
+		position = 10
+	)
+	default boolean hdLook()
 	{
 		return true;
 	}

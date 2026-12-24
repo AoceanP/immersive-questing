@@ -25,6 +25,10 @@
 package com.immersivequesting;
 
 import com.google.inject.Provides;
+import com.immersivequesting.kit.core.GameUnits;
+import com.immersivequesting.kit.props.Prop;
+import com.immersivequesting.kit.props.PropGroup;
+import com.immersivequesting.kit.props.Props;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -77,7 +81,8 @@ import org.slf4j.LoggerFactory;
  * FUNCTION: When the game opens its "Quest complete!" scroll, onWidgetLoaded() calls ceremony(), which plays golden
  * light and sparkles around you and pops up "Quest complete!" and the quest's name. The name comes from the game's
  * own chat line, read in onChatMessage(). Reward items that land in your inventory around that moment float down
- * to you through flyReward(). Separately, onVarbitChanged() watches your quest points and posts a chat message for
+ * to you through flyReward(). With HD look on, HdShow plays all of it, with a book that opens to the quest's own
+ * story. Separately, onVarbitChanged() watches your quest points and posts a chat message for
  * every milestone you pass, using Milestones.crossed().
  * WHY: Finishing a quest is one of the best moments in the game, and nothing on the Plugin Hub makes it feel big.
  * It only reacts to things the game already showed you, changes nothing, and only you can see it.
@@ -88,7 +93,8 @@ import org.slf4j.LoggerFactory;
  */
 @PluginDescriptor(
 	name = "Immersive Questing",
-	description = "Visual only: a golden ceremony when you finish a quest, your rewards floating down to you, and chat messages at quest point milestones",
+	description = "Visual only: a storybook with the quest's own characters opens when you finish it, your rewards fly"
+		+ " to you, and chat messages mark quest point milestones",
 	tags = {"immersive", "quest", "quests", "questing", "visual", "cosmetic", "effects", "quest points", "milestones", "rewards"}
 )
 public class ImmersiveQuestingPlugin extends Plugin
@@ -103,7 +109,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/** The size of the blank sidebar icon used if the real one can't be loaded. */
 	static final int FALLBACK_ICON_PIXELS = 16;
 	/** This release, for bug reports. A test keeps it equal to runelite-plugin.properties. */
-	static final String PLUGIN_VERSION = "1.0.1";
+	static final String PLUGIN_VERSION = "1.1.0";
 	/** Where the sidebar button sits among the others; higher goes lower down. */
 	static final int PANEL_PRIORITY = 9;
 	/** The quests the Preview ceremony button cycles through, how many quest points each gives, and whether it's the
@@ -125,6 +131,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	static final int PREVIEW_REWARD_COINS = 500;
 	/** How many ticks apart the chat line and the scroll can arrive and still belong to the same quest. */
 	static final int NAME_WAIT_TICKS = 3;
+	/** The longest the HD look waits for the quest's name and points, in ticks. */
+	static final int STORY_WAIT_TICKS = 2;
 	/** Items that arrive this many ticks either side of the scroll count as quest rewards. */
 	static final int REWARD_TICKS = 3;
 	/** At most this many reward items fly at once, so a big reward doesn't fill the screen. */
@@ -193,7 +201,6 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private NavigationButton navButton;
 	private QuestingPanel panel;
 
-	private Props props;
 	// Your inventory last time, so new items can be spotted.
 	private Map<Integer, Integer> lastInventory;
 	// Items that arrived in the last few ticks, waiting to see if they're quest rewards.
@@ -224,6 +231,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private final Map<Skill, Integer> lastXp = new EnumMap<>(Skill.class);
 	private final List<XpGain> recentXp = new ArrayList<>();
 	private int xpPopped;
+	// Whether the HD look is waiting a moment for the quest's name, and whether the last XP item was a book.
+	private boolean storyPending;
+	private boolean lampIsBook;
 
 	/**
 	 * WHAT: One item that arrived, waiting to see if it's a quest reward.
@@ -363,16 +373,6 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
-	 * WHAT: Starts the plugin.
-	 * FUNCTION: It makes the prop manager, clears and adds the overlay, and builds the sidebar panel with its
-	 * NavigationButton, which shows if config.showPanel() is on. resetState() starts from a clean slate.
-	 * WHY: RuneLite calls this when the plugin is turned on.
-	 * PRE: Called by RuneLite.
-	 * POST: The plugin is listening to game events.
-	 * RETURN: Nothing.
-	 * THROWS: Nothing.
-	 */
-	/**
 	 * WHAT: The sidebar button's picture, or a blank one if it can't be loaded.
 	 * FUNCTION: ImageUtil.loadImageResource(getClass(), "panel_icon.png") reads the picture from the plugin's jar. If that
 	 * throws, or gives null, it logs at debug level and returns a blank FALLBACK_ICON_PIXELS square instead.
@@ -399,14 +399,27 @@ public class ImmersiveQuestingPlugin extends Plugin
 		return new BufferedImage(FALLBACK_ICON_PIXELS, FALLBACK_ICON_PIXELS, BufferedImage.TYPE_INT_ARGB);
 	}
 
+	/**
+	 * WHAT: Starts the plugin.
+	 * FUNCTION: It clears the overlay, sets its rings and starts from a clean slate on the client thread, then builds
+	 * the sidebar panel with its NavigationButton, which shows if config.showPanel() is on.
+	 * WHY: RuneLite calls this when the plugin is turned on.
+	 * PRE: Called by RuneLite.
+	 * POST: The plugin is listening to game events.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
 	@Override
 	protected void startUp()
 	{
-		props = new Props(client);
-		overlay.clear();
+		onClientThread("startUp", () ->
+		{
+			overlay.clear();
+			overlay.setRings(config.groundRings());
+			resetState();
+		});
 		overlayManager.add(overlay);
 		BufferedImage icon = panelIcon();
-		overlay.getParticles().rings = config.groundRings();
 		panel = new QuestingPanel(this, config, configManager);
 		navButton = NavigationButton.builder()
 			.tooltip("Immersive Questing")
@@ -418,13 +431,12 @@ public class ImmersiveQuestingPlugin extends Plugin
 		{
 			clientToolbar.addNavigation(navButton);
 		}
-		resetState();
 	}
 
 	/**
 	 * WHAT: Stops the plugin and removes everything it made.
-	 * FUNCTION: It removes the overlay and the sidebar button, then clientThread.invokeLater(...) removes every prop and clears the overlay
-	 * and the waiting rewards on the client thread, the only thread allowed to touch them.
+	 * FUNCTION: It removes the overlay and the sidebar button, then clears the overlay, its models and
+	 * everything it remembered on the client thread, the only thread allowed to touch them.
 	 * WHY: Turning the plugin off must leave nothing behind.
 	 * PRE: Called by RuneLite.
 	 * POST: Nothing the plugin made is left showing.
@@ -439,16 +451,11 @@ public class ImmersiveQuestingPlugin extends Plugin
 		{
 			clientToolbar.removeNavigation(navButton);
 		}
-		Props toClear = props;
 		onClientThread("shutDown", () ->
 		{
-			if (toClear != null)
-			{
-				toClear.shutDown();
-			}
 			overlay.clear();
-			recent.clear();
-			recentXp.clear();
+			overlay.getShow().shutDown();
+			resetState();
 		});
 	}
 
@@ -482,12 +489,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 		questName = null;
 		namePopped = true;
 		lastPoints = -1;
+		storyPending = false;
 	}
 
 	/**
 	 * WHAT: Clears effects when you log out, hop or load a new area.
-	 * FUNCTION: LOGGED_IN does nothing. Anything else means old positions are useless, so props.clear(null) and
-	 * overlay.clear() remove everything. LOADING (just a new area) stops there; a logout or hop also calls
+	 * FUNCTION: LOGGED_IN does nothing. Anything else means old positions are useless, so overlay.clear()
+	 * removes everything. LOADING (just a new area) stops there; a logout or hop also calls
 	 * resetState().
 	 * WHY: Effects only make sense in the area that was loaded.
 	 * PRE: Client thread.
@@ -504,10 +512,6 @@ public class ImmersiveQuestingPlugin extends Plugin
 			if (state == GameState.LOGGED_IN)
 			{
 				return;
-			}
-			if (props != null)
-			{
-				props.clear(null);
 			}
 			overlay.clear();
 			if (state != GameState.LOADING)
@@ -576,8 +580,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/**
 	 * WHAT: Spots items arriving in your inventory, in case they're quest rewards.
 	 * FUNCTION: counts() is compared with lastInventory, and every item with more than before is added to recent. If
-	 * the scroll opened within REWARD_TICKS, flyRewards() sends it down right away. Old entries are dropped so the
-	 * list stays short.
+	 * the scroll opened within REWARD_TICKS, flyRewards() sends it down. Old entries are dropped so the list stays
+	 * short, but while the HD look waits to start, everything near the scroll is kept.
 	 * WHY: Rewards can land just before or after the scroll, so both cases are covered.
 	 * PRE: Client thread.
 	 * POST: New items are remembered and may fly.
@@ -603,12 +607,19 @@ public class ImmersiveQuestingPlugin extends Plugin
 			int tick = client.getTickCount();
 			for (Map.Entry<Integer, Integer> e : before.entrySet())
 			{
-				if (now.getOrDefault(e.getKey(), 0) < e.getValue() && isXpItem(client.getItemDefinition(e.getKey()).getName()))
+				if (now.getOrDefault(e.getKey(), 0) >= e.getValue())
+				{
+					continue;
+				}
+				String name = client.getItemDefinition(e.getKey()).getName();
+				if (isXpItem(name))
 				{
 					lampTick = tick;
+					lampIsBook = isXpBook(name);
 				}
 			}
-			recent.removeIf(r -> !close(tick, r.tick, REWARD_TICKS));
+			int around = storyPending ? ceremonyTick : tick;
+			recent.removeIf(r -> !close(around, r.tick, REWARD_TICKS));
 			for (Map.Entry<Integer, Integer> e : now.entrySet())
 			{
 				int gained = e.getValue() - before.getOrDefault(e.getKey(), 0);
@@ -629,7 +640,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * FUNCTION: lastXp.put() remembers each skill's XP. The first reading after logging in is your total, not a gain,
 	 * so it's only stored. If a lamp or book left your pack within LAMP_TICKS, lampGlow() plays for it instead.
 	 * Otherwise xp - before is the gain, and it's added to recentXp. If the scroll opened
-	 * within REWARD_TICKS, popXp() shows it right away. Old gains are dropped so the list stays short.
+	 * within REWARD_TICKS, popXp() shows it. Old gains are dropped so the list stays short, but while the HD look
+	 * waits to start, every gain near the scroll is kept.
 	 * WHY: Quest XP can land just before or after the scroll, like reward items.
 	 * PRE: Client thread.
 	 * POST: XP is remembered and may pop.
@@ -654,7 +666,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 				lampGlow(event.getSkill(), event.getXp() - before);
 				return;
 			}
-			recentXp.removeIf(g -> !close(tick, g.tick, REWARD_TICKS));
+			int around = storyPending ? ceremonyTick : tick;
+			recentXp.removeIf(g -> !close(around, g.tick, REWARD_TICKS));
 			recentXp.add(new XpGain(event.getSkill(), event.getXp() - before, tick));
 			if (close(tick, ceremonyTick, REWARD_TICKS))
 			{
@@ -685,10 +698,10 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
-	 * WHAT: Applies Ground rings at once, and shows or hides the sidebar button when "Sidebar panel" changes.
+	 * WHAT: Applies Ground rings and HD look at once, and shows or hides the sidebar button with "Sidebar panel".
 	 * FUNCTION: It ignores other plugins' settings (CONFIG_GROUP). For groundRings, the particles' rings flag follows it
-	 * and the panel's switch is updated on Swing's thread. For showPanel, clientToolbar.addNavigation() or
-	 * removeNavigation() puts the button in or takes it out.
+	 * and the panel's switch is updated on Swing's thread. For hdLook, everything stops and the panel's button is
+	 * updated. For showPanel, clientToolbar.addNavigation() or removeNavigation() puts the button in or takes it out.
 	 * WHY: The setting should work straight away, without restarting the plugin.
 	 * PRE: Any thread.
 	 * POST: The sidebar matches the setting.
@@ -708,11 +721,27 @@ public class ImmersiveQuestingPlugin extends Plugin
 			{
 				// Applies at once: new rings stop, rings already showing vanish, and the panel's switch agrees.
 				boolean on = config.groundRings();
-				overlay.getParticles().rings = on;
+				onClientThread("rings", () -> overlay.setRings(on));
 				QuestingPanel shown = panel;
 				if (shown != null)
 				{
 					SwingUtilities.invokeLater(() -> safely("ring switch", () -> shown.showRings(on)));
+				}
+				return;
+			}
+			if ("hdLook".equals(event.getKey()))
+			{
+				// Whatever is playing stops, so the two looks never mix, and the panel's button agrees.
+				boolean on = config.hdLook();
+				onClientThread("look", () ->
+				{
+					overlay.clear();
+					storyPending = false;
+				});
+				QuestingPanel shown = panel;
+				if (shown != null)
+				{
+					SwingUtilities.invokeLater(() -> safely("look button", () -> shown.showLook(on)));
 				}
 				return;
 			}
@@ -736,8 +765,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * FUNCTION: onClientThread() hops to the client thread, since the panel runs on Swing's. If you're logged in,
 	 * previewStep picks the next of PREVIEW_QUESTS: a one-point quest, Dragon Slayer II (5 points) or the Quest
 	 * cape. It plays burstAt() at that size with the pops, a sample reward of PREVIEW_REWARD_COINS coins and
-	 * PREVIEW_XP Cooking XP. It never touches the real ceremony's state, so items or XP you just got can't fly or pop
-	 * during a preview.
+	 * PREVIEW_XP Cooking XP. With HD look on, previewStory() plays it instead. It never touches the real ceremony's
+	 * state, so items or XP you just got can't fly or pop during a preview.
 	 * WHY: So you can see the whole ceremony without having to finish a quest.
 	 * PRE: Any thread.
 	 * POST: The ceremony plays when you're logged in.
@@ -749,16 +778,19 @@ public class ImmersiveQuestingPlugin extends Plugin
 		onClientThread("previewCeremony", () ->
 		{
 			Player player = client.getLocalPlayer();
-			if (client.getGameState() != GameState.LOGGED_IN || player == null || player.getLocalLocation() == null || props == null)
+			if (client.getGameState() != GameState.LOGGED_IN || player == null || player.getLocalLocation() == null)
 			{
 				return;
 			}
 			int step = previewStep++ % PREVIEW_QUESTS.length;
-			WorldView wv = viewOf(player);
-			overlay.setView(wv.getId(), wv.getPlane());
-			props.setView(wv.getId());
+			WorldView wv = prepare(player);
 			LocalPoint at = player.getLocalLocation();
-			double now = seconds();
+			if (config.hdLook())
+			{
+				previewStory(at, step);
+				return;
+			}
+			double now = QuestOverlay.seconds();
 			if (config.ceremony())
 			{
 				double scale = config.scaleWithQuest() ? Milestones.ceremonyScale(PREVIEW_POINTS[step], PREVIEW_CAPE[step]) : 1.0;
@@ -778,10 +810,40 @@ public class ImmersiveQuestingPlugin extends Plugin
 		});
 	}
 
+	/**
+	 * WHAT: The preview in the HD look.
+	 * FUNCTION: The same quests as the original look's preview, by step, with the same reward and XP. With the
+	 * ceremony off, only the reward and the XP play.
+	 * WHY: What you see in a preview is what you'd get with your settings.
+	 * PRE: Client thread. step is a place in PREVIEW_QUESTS.
+	 * POST: The show is playing.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	void previewStory(LocalPoint at, int step)
+	{
+		boolean gifts = config.rewardFlight() || config.xpPops();
+		if (config.ceremony())
+		{
+			startStory(at, PREVIEW_QUESTS[step], QuestScene.stepOf(PREVIEW_POINTS[step]), PREVIEW_CAPE[step], gifts);
+		}
+		else
+		{
+			overlay.readyShow(at).giftsOnly();
+		}
+		if (config.rewardFlight())
+		{
+			flyReward(ItemID.COINS, PREVIEW_REWARD_COINS, 0, true);
+		}
+		if (config.xpPops())
+		{
+			overlay.getShow().xp(xpText(Skill.COOKING, PREVIEW_XP), ceremonyColour());
+		}
+	}
 
 	/**
 	 * WHAT: Moves every prop, once a frame.
-	 * FUNCTION: props.update(seconds()) moves the falling rewards along their paths, spins and shrinks them, and
+	 * FUNCTION: Props.update() moves the falling rewards along their paths, spins and shrinks them, and
 	 * removes the ones that are done.
 	 * WHY: Running every frame, not every tick, keeps them gliding smoothly.
 	 * PRE: Client thread.
@@ -792,19 +854,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 	@Subscribe
 	public void onBeforeRender(BeforeRender event)
 	{
-		safely("onBeforeRender", () ->
-		{
-			if (props != null)
-			{
-				props.update(seconds());
-			}
-		});
+		safely("onBeforeRender", () -> overlay.getProps().update(QuestOverlay.seconds()));
 	}
 
 	/**
-	 * WHAT: Takes a first reading of your quest points after you log in.
+	 * WHAT: Takes a first reading of your quest points after you log in, and starts a waiting HD ceremony.
 	 * FUNCTION: While lastPoints is -1, client.getVarpValue(VarPlayerID.QP) becomes the starting point, so logging
-	 * in never counts as reaching every milestone at once.
+	 * in never counts as reaching every milestone at once. playStory() runs once storyReady() says so.
 	 * WHY: Without a starting point, the first change would look like a jump from 0.
 	 * PRE: Client thread.
 	 * POST: lastPoints holds your quest points.
@@ -819,6 +875,10 @@ public class ImmersiveQuestingPlugin extends Plugin
 			if (lastPoints < 0 && client.getGameState() == GameState.LOGGED_IN)
 			{
 				lastPoints = client.getVarpValue(VarPlayerID.QP);
+			}
+			if (storyPending && storyReady())
+			{
+				playStory();
 			}
 		});
 	}
@@ -886,7 +946,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * is bigger for quests that gave more quest points (if that's known yet). If the ceremony is on, a gold GLOW and
 	 * RIPPLE sized by it appear around you with bursts of GLINT, MOTE and SPARK, and "Quest complete!" pops up. If
 	 * the game already said which quest it was (within NAME_WAIT_TICKS), popName() shows it too. Then flyRewards()
-	 * sends down any items that arrived just before.
+	 * sends down any items that arrived just before. With HD look on, playStory() plays it a moment later instead.
 	 * WHY: It turns the end of a quest into a proper moment.
 	 * PRE: Client thread.
 	 * POST: Particles and pops may be added; rewards may fly.
@@ -901,14 +961,19 @@ public class ImmersiveQuestingPlugin extends Plugin
 		namePopped = false;
 		boolean gainKnown = close(gainTick, ceremonyTick, NAME_WAIT_TICKS);
 		ceremonySized = gainKnown;
+		if (config.hdLook())
+		{
+			// The book needs to know whose story it tells, so it waits for the rest of this tick.
+			ceremonySized = true;
+			storyPending = true;
+			return;
+		}
 		Player player = client.getLocalPlayer();
-		if (player == null || player.getLocalLocation() == null || props == null)
+		if (player == null || player.getLocalLocation() == null)
 		{
 			return;
 		}
-		WorldView wv = viewOf(player);
-		overlay.setView(wv.getId(), wv.getPlane());
-		props.setView(wv.getId());
+		WorldView wv = prepare(player);
 		LocalPoint at = player.getLocalLocation();
 		if (config.ceremony())
 		{
@@ -916,7 +981,8 @@ public class ImmersiveQuestingPlugin extends Plugin
 			boolean mini = miniquest && close(nameTick, ceremonyTick, NAME_WAIT_TICKS);
 			double size = effectSize() * (gainKnown ? questScale() : mini ? Milestones.SMALL_QUEST_SCALE : 1.0);
 			burstAt(at, size);
-			overlay.addPop(new QuestOverlay.Pop(-1, "Quest complete!", at.getX(), at.getY(), wv.getPlane(), seconds()));
+			overlay.addPop(new QuestOverlay.Pop(-1, "Quest complete!", at.getX(), at.getY(), wv.getPlane(),
+				QuestOverlay.seconds()));
 		}
 		if (questName != null && close(nameTick, ceremonyTick, NAME_WAIT_TICKS))
 		{
@@ -927,8 +993,127 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
+	 * WHAT: Whether the HD look knows enough to start.
+	 * FUNCTION: The quest's name has to be known, and its quest points unless it's a miniquest. It never waits longer
+	 * than STORY_WAIT_TICKS.
+	 * WHY: The scroll, the chat line and the points arrive in any order, but nearly always in the same tick.
+	 * PRE: Client thread. A quest scroll has opened.
+	 * POST: Nothing changes.
+	 * RETURN: true when it can start
+	 * THROWS: Nothing.
+	 */
+	private boolean storyReady()
+	{
+		return isNamed() && (miniquest || close(gainTick, ceremonyTick, NAME_WAIT_TICKS))
+			|| client.getTickCount() - ceremonyTick >= STORY_WAIT_TICKS;
+	}
+
+	/**
+	 * WHAT: Whether the game has said which quest the scroll is for.
+	 * FUNCTION: There's a name, and it came within NAME_WAIT_TICKS of the scroll.
+	 * WHY: A name from an earlier quest must not be used for this one.
+	 * PRE: Client thread.
+	 * POST: Nothing changes.
+	 * RETURN: true when the name is known
+	 * THROWS: Nothing.
+	 */
+	private boolean isNamed()
+	{
+		return questName != null && close(nameTick, ceremonyTick, NAME_WAIT_TICKS);
+	}
+
+	/**
+	 * WHAT: The quest complete ceremony in the HD look.
+	 * FUNCTION: It's sized by the quest points you got. If the game hasn't said, a miniquest is small and any other
+	 * quest goes by the points in its story. Your rewards and XP follow. With the ceremony off, only those play.
+	 * WHY: The book opens with the quest's own story.
+	 * PRE: Client thread. storyReady() is true.
+	 * POST: The show is playing, and nothing waits any more.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void playStory()
+	{
+		storyPending = false;
+		Player player = client.getLocalPlayer();
+		LocalPoint at = player == null ? null : player.getLocalLocation();
+		if (at == null)
+		{
+			return;
+		}
+		prepare(player);
+		if (config.ceremony())
+		{
+			String quest = isNamed() ? questName : null;
+			boolean gainKnown = close(gainTick, ceremonyTick, NAME_WAIT_TICKS);
+			boolean cape = gainKnown && gainReachedAll;
+			int step = gainKnown ? QuestScene.stepOf(lastGain) : quest == null ? QuestScene.USUAL_STEP
+				: QuestScene.stepOf(miniquest ? 0 : overlay.getShow().getStories().find(quest).points);
+			namePopped = cape || quest != null;
+			startStory(at, quest, step, cape, hasGifts());
+		}
+		else
+		{
+			overlay.readyShow(at).giftsOnly();
+		}
+		flyRewards();
+		popXp();
+	}
+
+	/**
+	 * WHAT: Whether rewards or XP that will be shown have come with this quest already.
+	 * FUNCTION: Looks for items and XP within REWARD_TICKS of the scroll, for the settings that are on.
+	 * WHY: The book stays open longer when there's something to give you.
+	 * PRE: Client thread.
+	 * POST: Nothing changes.
+	 * RETURN: true when there's something to show
+	 * THROWS: Nothing.
+	 */
+	private boolean hasGifts()
+	{
+		return config.rewardFlight() && recent.stream().anyMatch(r -> close(r.tick, ceremonyTick, REWARD_TICKS))
+			|| config.xpPops() && recentXp.stream().anyMatch(g -> close(g.tick, ceremonyTick, REWARD_TICKS));
+	}
+
+	/**
+	 * WHAT: Opens the storybook.
+	 * FUNCTION: It finds the quest's story and starts it in your style, size and colour. The Quest cape has a story
+	 * of its own. With "Scale with the quest" off, every quest gets the usual step.
+	 * WHY: The real ceremony and the preview start it the same way.
+	 * PRE: Client thread. quest is null while its name isn't known.
+	 * POST: The book is opening.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void startStory(LocalPoint at, String quest, int questStep, boolean cape, boolean gifts)
+	{
+		HdShow show = overlay.readyShow(at);
+		int step = !config.scaleWithQuest() ? QuestScene.USUAL_STEP : cape ? QuestScene.CAPE_STEP : questStep;
+		String name = cape ? Stories.CAPE_NAME : quest;
+		show.ceremony(new QuestScene(show.getStories().find(name), step, effectSize(), ceremonyColour()),
+			config.effectStyle(), cape ? "Every quest complete!" : "Quest complete!", name, gifts);
+	}
+
+	/**
+	 * WHAT: Points the overlay at the worldview and floor you're on.
+	 * FUNCTION: setView() gets both, and setRings() the Ground rings setting.
+	 * WHY: Every effect starts in the right place with the setting you have now.
+	 * PRE: Client thread. player is you.
+	 * POST: The overlay draws on that worldview and floor.
+	 * RETURN: the worldview you're in
+	 * THROWS: Nothing.
+	 */
+	private WorldView prepare(Player player)
+	{
+		WorldView wv = viewOf(player);
+		overlay.setView(wv.getId(), wv.getPlane());
+		overlay.setRings(config.groundRings());
+		return wv;
+	}
+
+	/**
 	 * WHAT: The ceremony's light and particles, in your chosen style, at any size.
-	 * FUNCTION: p.rings follows the Ground rings setting, so the ring is skipped when it's off. Ceremonies.play() then
+	 * FUNCTION: Ceremonies.play()
 	 * draws the style you picked (Classic, Fireworks or Starfall) in ceremonyColour(), with motes and sparks, all
 	 * sized by size.
 	 * WHY: Shared by the ceremony and its encore, so both look the same.
@@ -940,7 +1125,6 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private void burstAt(LocalPoint at, double size)
 	{
 		Particles p = overlay.getParticles();
-		p.rings = config.groundRings();
 		Ceremonies.play(config.effectStyle(), p, at.getX(), at.getY(), ceremonyColour(), size, Particles.Kind.MOTE,
 			Particles.Kind.SPARK);
 	}
@@ -1003,6 +1187,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * WHAT: A soft glow and an XP pop when you use a lamp or book, like "+20,000 Herblore XP".
 	 * FUNCTION: If Lamps and books glow is on, a small GLOW in ceremonyColour() (LAMP_GLOW_SIZE times the Effect size)
 	 * appears over you with a few GLINT and MOTE, and xpText(skill, gained) rises as a pop.
+	 * With HD look on, HdShow.lamp() plays it instead.
 	 * WHY: Lots of quest and diary XP comes later from lamps and books; this gives it a moment too.
 	 * PRE: Client thread. gained is the XP the lamp or book gave.
 	 * POST: Particles and a pop may be added.
@@ -1016,15 +1201,20 @@ public class ImmersiveQuestingPlugin extends Plugin
 		{
 			return;
 		}
-		WorldView wv = viewOf(player);
-		overlay.setView(wv.getId(), wv.getPlane());
+		WorldView wv = prepare(player);
 		LocalPoint at = player.getLocalLocation();
 		double size = effectSize();
+		if (config.hdLook())
+		{
+			overlay.readyShow(at).lamp(lampIsBook, xpText(skill, gained), size, ceremonyColour());
+			return;
+		}
 		Particles p = overlay.getParticles();
 		p.single(Particles.Kind.GLOW, at.getX(), at.getY(), GLOW_HEIGHT, ceremonyColour(), (float) (LAMP_GLOW_SIZE * size), LAMP_GLOW_SECONDS);
 		p.burst(Particles.Kind.GLINT, at.getX(), at.getY(), GLOW_HEIGHT, LAMP_GLINTS, size);
 		p.burst(Particles.Kind.MOTE, at.getX(), at.getY(), 0, LAMP_MOTES, size);
-		overlay.addPop(new QuestOverlay.Pop(-1, xpText(skill, gained), at.getX(), at.getY(), wv.getPlane(), seconds()));
+		overlay.addPop(new QuestOverlay.Pop(-1, xpText(skill, gained), at.getX(), at.getY(), wv.getPlane(),
+			QuestOverlay.seconds()));
 	}
 
 	/**
@@ -1051,6 +1241,21 @@ public class ImmersiveQuestingPlugin extends Plugin
 	}
 
 	/**
+	 * WHAT: Whether an XP item is a book and not a lamp.
+	 * FUNCTION: Its name has "book" or "tome" in it.
+	 * WHY: The HD look opens a small book for these, and a lamp gives golden smoke.
+	 * PRE: isXpItem(name) is true.
+	 * POST: Nothing changes.
+	 * RETURN: true for a book
+	 * THROWS: Nothing.
+	 */
+	static boolean isXpBook(String name)
+	{
+		String n = name.toLowerCase(java.util.Locale.ROOT);
+		return n.contains("book") || n.contains("tome");
+	}
+
+	/**
 	 * WHAT: The ceremony's colour, as 0xRRGGBB.
 	 * FUNCTION: config.ceremonyColour().getRGB() & RGB_MASK keeps just the colour, dropping its see-through part. If
 	 * no colour is set, GOLD_COLOUR is used.
@@ -1071,6 +1276,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * FUNCTION: Each gain in recentXp that came within REWARD_TICKS of the scroll and hasn't popped yet gets a pop.
 	 * xpText() writes the text. The first rises XP_DELAY_SECONDS after the ceremony, after "Quest complete!" and the
 	 * name, and each next one XP_STAGGER_SECONDS later, up to MAX_XP_POPS per quest.
+	 * With HD look on, HdShow.xp() lists them instead.
 	 * WHY: XP is half of most quest rewards, so it gets its moment too.
 	 * PRE: Client thread.
 	 * POST: XP pops may be added.
@@ -1080,7 +1286,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private void popXp()
 	{
 		Player player = client.getLocalPlayer();
-		if (!config.xpPops() || player == null || player.getLocalLocation() == null)
+		if (!config.xpPops() || storyPending || player == null || player.getLocalLocation() == null)
 		{
 			return;
 		}
@@ -1093,7 +1299,13 @@ public class ImmersiveQuestingPlugin extends Plugin
 				continue;
 			}
 			g.popped = true;
-			double start = seconds() + XP_DELAY_SECONDS + xpPopped++ * XP_STAGGER_SECONDS;
+			if (config.hdLook())
+			{
+				xpPopped++;
+				overlay.readyShow(at).xp(xpText(g.skill, g.amount), ceremonyColour());
+				continue;
+			}
+			double start = QuestOverlay.seconds() + XP_DELAY_SECONDS + xpPopped++ * XP_STAGGER_SECONDS;
 			overlay.addPop(new QuestOverlay.Pop(-1, xpText(g.skill, g.amount), at.getX(), at.getY(), plane, start));
 		}
 	}
@@ -1115,7 +1327,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/**
 	 * WHAT: Pops the quest's name over you, just after "Quest complete!".
 	 * FUNCTION: namePopped stops it showing twice. The pop starts NAME_DELAY_SECONDS later, so it rises in the next row
-	 * up instead of on top of "Quest complete!".
+	 * up instead of on top of "Quest complete!". With HD look on, it's written under the title instead.
 	 * WHY: Seeing the quest's name is what makes it feel personal.
 	 * PRE: Client thread. questName is not null.
 	 * POST: A pop may be added.
@@ -1124,7 +1336,17 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 */
 	private void popName()
 	{
+		if (storyPending)
+		{
+			// The book hasn't opened yet. It takes the name with it when it does.
+			return;
+		}
 		namePopped = true;
+		if (config.hdLook())
+		{
+			overlay.getShow().nameQuest(questName);
+			return;
+		}
 		Player player = client.getLocalPlayer();
 		if (!config.ceremony() || player == null || player.getLocalLocation() == null)
 		{
@@ -1132,7 +1354,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 		}
 		LocalPoint at = player.getLocalLocation();
 		overlay.addPop(new QuestOverlay.Pop(-1, questName, at.getX(), at.getY(), viewOf(player).getPlane(),
-			seconds() + NAME_DELAY_SECONDS));
+			QuestOverlay.seconds() + NAME_DELAY_SECONDS));
 	}
 
 	/**
@@ -1140,6 +1362,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * FUNCTION: Each entry in recent that arrived within REWARD_TICKS of the scroll and hasn't flown yet goes to
 	 * flyReward(), up to MAX_REWARDS for this quest.
 	 * WHY: Called when the scroll opens (for items that came first) and when items arrive (for items that came after).
+	 * In the HD look they wait until the book opens, so nothing is sent while storyPending is true.
 	 * PRE: Client thread.
 	 * POST: Rewards are marked as flown.
 	 * RETURN: Nothing.
@@ -1147,7 +1370,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 */
 	private void flyRewards()
 	{
-		if (!config.rewardFlight())
+		if (!config.rewardFlight() || storyPending)
 		{
 			return;
 		}
@@ -1168,8 +1391,9 @@ public class ImmersiveQuestingPlugin extends Plugin
 	 * WHAT: One reward floats down out of the light and into your hands.
 	 * FUNCTION: angle spreads each reward around a ring REWARD_SPREAD wide, REWARD_START_HEIGHT above you. The launch is
 	 * delayed by index * REWARD_STAGGER_SECONDS so they come down one after another. It spins, grows in, and shrinks
-	 * away as it reaches HAND_HEIGHT. A few glints sparkle where it appears, and for the first MAX_REWARD_POPS rewards (showPop) a "+5 Coins" style pop
-	 * rises at the same moment.
+	 * away as it reaches HAND_HEIGHT. A few glints sparkle where it appears, and for the first
+	 * MAX_REWARD_POPS rewards (showPop) a "+5 Coins" style pop rises at the same moment. With HD look on,
+	 * HdShow.reward() plays it instead.
 	 * WHY: The reward is the payoff, so you see it arrive.
 	 * PRE: Client thread. index is which reward this is, starting at 0.
 	 * POST: A prop, particles and a pop are added.
@@ -1179,31 +1403,36 @@ public class ImmersiveQuestingPlugin extends Plugin
 	private void flyReward(int itemId, int quantity, int index, boolean showPop)
 	{
 		Player player = client.getLocalPlayer();
-		if (player == null || player.getLocalLocation() == null || props == null)
+		if (player == null || player.getLocalLocation() == null)
 		{
 			return;
 		}
 		WorldView wv = viewOf(player);
 		LocalPoint at = player.getLocalLocation();
-		double now = seconds() + index * REWARD_STAGGER_SECONDS;
+		String text = "+" + Math.max(1, quantity) + " " + client.getItemDefinition(itemId).getName();
+		if (config.hdLook())
+		{
+			overlay.readyShow(at).reward(itemId, text, effectSize(), ceremonyColour());
+			return;
+		}
+		double now = QuestOverlay.seconds() + index * REWARD_STAGGER_SECONDS;
 		double angle = index * Math.PI * 2 / MAX_REWARDS;
 		double fromX = at.getX() + Math.cos(angle) * REWARD_SPREAD;
 		double fromY = at.getY() + Math.sin(angle) * REWARD_SPREAD;
-		Props.Prop p = props.launch(props.itemModel(itemId, Units.NORMAL_SCALE, 0), Props.Group.FLOATING, wv.getPlane(),
+		Props props = overlay.getProps();
+		Prop p = props.launch(props.getModels().item(itemId, GameUnits.NORMAL_SCALE), PropGroup.FLOATING, wv.getPlane(),
 			fromX, fromY, REWARD_START_HEIGHT, at.getX(), at.getY(), HAND_HEIGHT, REWARD_ARC, REWARD_SECONDS, false, 0, now);
 		if (p != null)
 		{
 			p.spinPerSecond = REWARD_SPIN;
 			p.expires = now + REWARD_SECONDS;
-			Props.resize(p, itemId, Units.NORMAL_SCALE, REWARD_GROW_SECONDS, REWARD_SHRINK_SECONDS);
+			p.resize(itemId, GameUnits.NORMAL_SCALE, REWARD_GROW_SECONDS, REWARD_SHRINK_SECONDS);
 		}
 		overlay.getParticles().burst(Particles.Kind.GLINT, fromX, fromY, REWARD_GLINT_HEIGHT, REWARD_GLINTS,
 			effectSize());
 		if (showPop)
 		{
-			String name = client.getItemDefinition(itemId).getName();
-			overlay.addPop(new QuestOverlay.Pop(itemId, "+" + Math.max(1, quantity) + " " + name, at.getX(), at.getY(),
-				wv.getPlane(), now));
+			overlay.addPop(new QuestOverlay.Pop(itemId, text, at.getX(), at.getY(), wv.getPlane(), now));
 		}
 	}
 
@@ -1246,19 +1475,5 @@ public class ImmersiveQuestingPlugin extends Plugin
 	{
 		WorldView wv = player == null ? null : player.getWorldView();
 		return wv != null ? wv : client.getTopLevelWorldView();
-	}
-
-	/**
-	 * WHAT: The current time in seconds.
-	 * FUNCTION: System.nanoTime() / 1e9 turns nanoseconds into seconds.
-	 * WHY: Every animation is timed on this one clock.
-	 * PRE: None.
-	 * POST: Nothing changes.
-	 * RETURN: seconds, with fractions
-	 * THROWS: Nothing.
-	 */
-	private static double seconds()
-	{
-		return System.nanoTime() / 1e9;
 	}
 }

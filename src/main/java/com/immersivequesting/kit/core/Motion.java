@@ -22,7 +22,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-package com.immersivequesting;
+package com.immersivequesting.kit.core;
 
 /**
  * WHAT: Small maths helpers that make movement look smooth instead of robotic.
@@ -38,16 +38,22 @@ package com.immersivequesting;
  * RETURN: Not applicable.
  * THROWS: Nothing.
  */
-final class Motion
+public final class Motion
 {
+	/** smooth() is SMOOTHSTEP_SQUARE * x^2 - SMOOTHSTEP_CUBE * x^3; this coefficient shapes the slow start. */
+	public static final double SMOOTHSTEP_SQUARE = 3;
+	/** The x^3 coefficient in smooth(), which flattens the curve again at 1 so it ends exactly at 1. */
+	public static final double SMOOTHSTEP_CUBE = 2;
+	/** arcHeight() is ARC_SHAPE_FACTOR * peak * u * (1 - u), which is exactly peak at u = 0.5. */
+	public static final double ARC_SHAPE_FACTOR = 4;
+
 	/**
 	 * WHAT: A private constructor, so nobody makes a Motion object.
 	 * FUNCTION: It's empty on purpose. Motion only has static helpers, so it never needs to be created.
-	 * WHY: Motion is just a bag of static helper methods. There is nothing to hold, so creating one would be a
-	 * mistake.
+	 * WHY: There's nothing to hold, so creating one would be a mistake.
 	 * PRE: None.
 	 * POST: Nothing changes; this is never called.
-	 * RETURN: Nothing.
+	 * RETURN: Nothing (a constructor).
 	 * THROWS: Nothing.
 	 */
 	private Motion()
@@ -57,113 +63,83 @@ final class Motion
 	/**
 	 * WHAT: Keeps a number between 0 and 1.
 	 * FUNCTION: Math.max(0, Math.min(1, x)) first caps x at 1, then lifts it to at least 0, so 1.05 becomes 1 and
-	 * -0.2 becomes 0.
+	 * -0.2 becomes 0. NaN passes through unchanged, so callers that might see NaN check for it first.
 	 * WHY: Animation progress is measured from 0 (just started) to 1 (finished). Timers can run a little past the
 	 * end between frames, and a prop at 1.05 would overshoot its target and jump. Clamping first keeps every curve
 	 * inside its start and end.
-	 * PRE: x can be any number, even negative or huge.
+	 * PRE: x is any number other than NaN.
 	 * POST: Nothing changes.
 	 * RETURN: the number, limited to 0..1
 	 * THROWS: Nothing.
 	 */
-	static double clamp(double x)
+	public static double clamp(double x)
 	{
 		return Math.max(0, Math.min(1, x));
 	}
 
 	/**
 	 * WHAT: Turns straight-line progress into one that eases in and out.
-	 * FUNCTION: After clamping, x * x * (3 - 2 * x) is the classic "smoothstep" curve. It barely moves near 0,
-	 * speeds up through the middle, and slows down again near 1, like a car pulling away and parking.
-	 * WHY: This is the default motion for anything that slides, grows or fades, such as an item spinning to a stop
-	 * or a pop text rising. Moving at a constant speed looks robotic; easing at both ends looks natural.
-	 * PRE: x is the progress. It is clamped first, so any number is safe.
+	 * FUNCTION: After clamping, x * x * (SMOOTHSTEP_SQUARE - SMOOTHSTEP_CUBE * x) is the classic "smoothstep"
+	 * curve. It barely moves near 0, speeds up through the middle, and slows down again near 1.
+	 * WHY: This is the default motion for anything that slides, grows or fades. Moving at a constant speed looks
+	 * robotic; easing at both ends looks natural.
+	 * PRE: x is the progress. It is clamped first, so any number but NaN is safe.
 	 * POST: Nothing changes.
 	 * RETURN: the eased progress, 0..1
 	 * THROWS: Nothing.
 	 */
-	static double smooth(double x)
+	public static double smooth(double x)
 	{
-		x = clamp(x);
-		return x * x * (3 - 2 * x);
+		double u = clamp(x);
+		return u * u * (SMOOTHSTEP_SQUARE - SMOOTHSTEP_CUBE * u);
 	}
 
 	/**
 	 * WHAT: Progress that starts fast and slows to a stop.
-	 * FUNCTION: 1 - (1 - x) * (1 - x) * (1 - x) flips a slow-starting curve around, so most of the movement happens
-	 * early and it gently coasts to a stop at the end.
-	 * WHY: Bursts of sparks, wood chips and droplets leave their source quickly and then lose speed in the air.
-	 * Using ease-out for them makes a burst look like a burst instead of a slow drift.
-	 * PRE: x is the progress. It is clamped first, so any number is safe.
+	 * FUNCTION: 1 - (1 - x)^3 flips a slow-starting curve around, so most of the movement happens early and it
+	 * gently coasts to a stop at the end.
+	 * WHY: Bursts of sparks, chips and droplets leave their source quickly and then lose speed in the air. Using
+	 * ease-out for them makes a burst look like a burst instead of a slow drift.
+	 * PRE: x is the progress. It is clamped first, so any number but NaN is safe.
 	 * POST: Nothing changes.
 	 * RETURN: the eased progress, 0..1
 	 * THROWS: Nothing.
 	 */
-	static double easeOut(double x)
+	public static double easeOut(double x)
 	{
-		x = clamp(x);
-		return 1 - (1 - x) * (1 - x) * (1 - x);
-	}
-
-	/**
-	 * WHAT: A landing curve: falls in, bounces twice, then settles.
-	 * FUNCTION: For the first 60% of the time it returns u * u, so the item falls faster and faster. Between 0.6
-	 * and 0.85 it returns 1 - 0.18 * Math.sin(...), a bump back up worth 18% of the drop. After 0.85 a smaller 5%
-	 * bump plays, and then it rests at exactly 1.
-	 * WHY: Ore chunks, logs and harvests landing on a pile feel heavy and physical when they bounce a bit, rather
-	 * than just stopping dead.
-	 * PRE: x is the progress. It is clamped first, so any number is safe.
-	 * POST: Nothing changes.
-	 * RETURN: about 0..1. It dips just below 1 during the two bounces and ends at exactly 1.
-	 * THROWS: Nothing.
-	 */
-	static double bounce(double x)
-	{
-		x = clamp(x);
-		if (x < 0.6)
-		{
-			double u = x / 0.6;
-			return u * u;
-		}
-		if (x < 0.85)
-		{
-			double u = (x - 0.6) / 0.25;
-			return 1 - 0.18 * Math.sin(u * Math.PI);
-		}
-		double u = (x - 0.85) / 0.15;
-		return 1 - 0.05 * Math.sin(u * Math.PI);
+		double rest = 1 - clamp(x);
+		return 1 - rest * rest * rest;
 	}
 
 	/**
 	 * WHAT: How high a thrown item is at a point in its flight.
-	 * FUNCTION: 4 * peak * u * (1 - u) is a simple hump: it's 0 when u is 0 or 1, and exactly peak when u is 0.5.
-	 * Adding it on top of a straight path is what makes an item look thrown.
-	 * WHY: Every flying prop, from a log tossed onto a fire to ore leaping out of a rock, follows a natural
-	 * throwing arc. Adding this height on top of the straight-line path is what makes it look thrown.
-	 * PRE: u is the progress along the flight (clamped to 0..1). peak is the highest point, in local units (a tile
-	 * is 128 units).
+	 * FUNCTION: ARC_SHAPE_FACTOR * peak * u * (1 - u) is a simple hump: it's 0 when u is 0 or 1, and exactly peak
+	 * when u is 0.5.
+	 * WHY: Every flying prop follows a natural throwing arc. Adding this height on top of the straight-line path is
+	 * what makes it look thrown.
+	 * PRE: u is the progress along the flight (clamped to 0..1). peak is the highest point, in local units.
 	 * POST: Nothing changes.
 	 * RETURN: the height above the straight path, in local units: 0 at both ends and peak in the middle
 	 * THROWS: Nothing.
 	 */
-	static double arcHeight(double u, double peak)
+	public static double arcHeight(double u, double peak)
 	{
-		u = clamp(u);
-		return 4 * peak * u * (1 - u);
+		double t = clamp(u);
+		return ARC_SHAPE_FACTOR * peak * t * (1 - t);
 	}
 
 	/**
 	 * WHAT: Finds the point a fraction of the way from a to b.
-	 * FUNCTION: a + (b - a) * u starts at a and moves the fraction u of the way to b, so u = 0.5 lands exactly
-	 * halfway.
-	 * WHY: This is how every position along a path is worked out: start point, end point, and how far along we are
-	 * (usually after one of the easing curves above has shaped the progress).
+	 * FUNCTION: a + (b - a) * u starts at a and moves the fraction u of the way to b. At u = 0 it's a, at 1 it's
+	 * b, and at 0.5 it lands exactly halfway between them.
+	 * WHY: This is how every position along a path is worked out: start point, end point, and how far along it is,
+	 * usually after one of the easing curves above has shaped the progress.
 	 * PRE: None. u is normally 0..1, but it is not clamped, so the caller decides.
 	 * POST: Nothing changes.
 	 * RETURN: a + (b - a) * u
 	 * THROWS: Nothing.
 	 */
-	static double lerp(double a, double b, double u)
+	public static double lerp(double a, double b, double u)
 	{
 		return a + (b - a) * u;
 	}

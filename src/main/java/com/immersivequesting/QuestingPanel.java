@@ -52,8 +52,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * WHAT: The sidebar panel: the plugin's name, a Preview button, and Report bug and Suggest buttons.
- * FUNCTION: The constructor stacks a header, the Preview ceremony button and a row with the two feedback buttons.
+ * WHAT: The sidebar panel: the plugin's name, the look button, the settings, Preview, Report bug and Suggest.
+ * FUNCTION: The constructor stacks a header, the look button, the settings, Preview and the feedback buttons.
  * Report bug opens bugLink(), a new GitHub issue with the version and a few questions filled in. Suggest opens a
  * new issue tagged as an idea. The panel never reads the game; Preview asks the plugin, which hops to the client
  * thread itself.
@@ -100,12 +100,14 @@ class QuestingPanel extends PluginPanel
 
 	/** The Ground rings switch, kept so it can follow the setting when it's changed in RuneLite's settings. */
 	private final Toggle ringsSwitch = new Toggle();
+	/** The look button, kept so its words can follow the setting. */
+	private final JLabel lookButton;
 
 	/**
 	 * WHAT: Builds the panel.
-	 * FUNCTION: A DynamicGridLayout stacks the rows: the title in bold() with a small line under it, the Effect size slider, the Style buttons, the Preview
-	 * ceremony button wired to plugin::previewCeremony, then a two-column row with Report bug and Suggest, which
-	 * open their links with LinkBrowser.browse().
+	 * FUNCTION: A DynamicGridLayout stacks the rows: the title in bold() with a small line under it, the look button,
+	 * the Effect size slider, the Style buttons, the Preview ceremony button wired to plugin::previewCeremony, then a
+	 * two-column row with Report bug and Suggest, which open their links with LinkBrowser.browse().
 	 * WHY: Built once when the plugin starts.
 	 * PRE: Swing thread. plugin is the running plugin.
 	 * POST: The panel is ready to show in the sidebar.
@@ -128,6 +130,10 @@ class QuestingPanel extends PluginPanel
 		titles.add(label("Visual only. Only you can see it.", SUBTLE_COLOUR, false));
 		stack.add(titles);
 
+		lookButton = buildLookButton(config, configManager);
+		showLook(config.hdLook());
+		stack.add(lookButton);
+
 		stack.add(slider(config, configManager));
 		stack.add(ringsRow(config, configManager));
 		stack.add(styles(config, configManager));
@@ -146,11 +152,53 @@ class QuestingPanel extends PluginPanel
 	}
 
 	/**
+	 * WHAT: The button that switches between the HD look and the original one.
+	 * FUNCTION: A click saves the other choice for hdLook. Its words come from showLook().
+	 * WHY: Anyone who likes how it was before can go back with one click.
+	 * PRE: Swing thread.
+	 * POST: Nothing changes until it's clicked.
+	 * RETURN: the button
+	 * THROWS: Nothing.
+	 */
+	private static JLabel buildLookButton(ImmersiveQuestingConfig config, ConfigManager configManager)
+	{
+		return button("", "Switches between the HD look and the original one. Nothing else changes",
+			() -> configManager.setConfiguration(ImmersiveQuestingConfig.CONFIG_GROUP, "hdLook", !config.hdLook()));
+	}
+
+	/**
+	 * WHAT: The words on the look button.
+	 * FUNCTION: With the HD look on it offers the original look, and the other way round.
+	 * WHY: They say what pressing it does.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the words
+	 * THROWS: Nothing.
+	 */
+	static String lookText(boolean hd)
+	{
+		return hd ? "Use original look" : "Use HD look";
+	}
+
+	/**
+	 * WHAT: Makes the look button match the setting.
+	 * FUNCTION: setText() with the words from lookText().
+	 * WHY: The setting can also be changed in RuneLite's own settings.
+	 * PRE: Swing thread.
+	 * POST: The button says what pressing it does now.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	void showLook(boolean hd)
+	{
+		lookButton.setText(lookText(hd));
+	}
+
+	/**
 	 * WHAT: The Effect size slider, from 25% to 300%, with its value shown beside its name.
-	 * FUNCTION: It starts at your saved size, kept inside the slider\'s range. A JSlider runs from MIN_EFFECT_SIZE to MAX_EFFECT_SIZE, starting at config.effectSize(). While you drag,
-	 * the label beside "Effect size" follows it. When you let go (getValueIsAdjusting() is false), the value is rounded
-	 * to the nearest SLIDER_STEP and saved with configManager.setConfiguration(), so it's the same setting as in
-	 * RuneLite's settings.
+	 * FUNCTION: It starts at your saved size, kept inside the slider's range. While you drag, the label beside
+	 * "Effect size" follows it. When you let go (getValueIsAdjusting() is false), the value is rounded to the nearest
+	 * SLIDER_STEP and saved with configManager.setConfiguration(), so it's the same setting as in RuneLite's settings.
 	 * WHY: A slider is the quickest way to make every effect bigger or smaller.
 	 * PRE: Swing thread.
 	 * POST: Nothing changes until you move it.
