@@ -191,22 +191,6 @@ public final class ParticlePainter
 	}
 
 	/**
-	 * WHAT: How many pixels a length in the world covers at a spot, measured across the ground.
-	 * FUNCTION: Projects the spot moved units along x and returns the distance on screen from (screenX, screenY),
-	 * or 0 if that spot doesn't project.
-	 * WHY: Puffs and rings are sized in the world, so they shrink as the camera pulls back.
-	 * PRE: (screenX, screenY) is where (x, y, z) is on screen.
-	 * POST: Nothing changes.
-	 * RETURN: the length in pixels, or 0
-	 * THROWS: Nothing.
-	 */
-	public double pixels(double x, double y, double z, double screenX, double screenY, double units)
-	{
-		Point2D edge = projector.project(x + units, y, z);
-		return edge == null ? 0 : Math.hypot(edge.getX() - screenX, edge.getY() - screenY);
-	}
-
-	/**
 	 * WHAT: An oval lying flat in the world, as a shape on the screen.
 	 * FUNCTION: Projects points round the centre at height z, a long radius along the heading and a short one
 	 * across it, and joins them. If any point doesn't project, there's no shape (an oval cut in half looks broken).

@@ -109,7 +109,7 @@ public class ImmersiveQuestingPlugin extends Plugin
 	/** The size of the blank sidebar icon used if the real one can't be loaded. */
 	static final int FALLBACK_ICON_PIXELS = 16;
 	/** This release, for bug reports. A test keeps it equal to runelite-plugin.properties. */
-	static final String PLUGIN_VERSION = "1.1.0";
+	static final String PLUGIN_VERSION = "1.1.1";
 	/** Where the sidebar button sits among the others; higher goes lower down. */
 	static final int PANEL_PRIORITY = 9;
 	/** The quests the Preview ceremony button cycles through, how many quest points each gives, and whether it's the
